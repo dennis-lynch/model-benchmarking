@@ -1,0 +1,390 @@
+#!/usr/bin/env python3
+"""
+Benchmark Analysis Tool
+Analyze and compare model benchmark results across runs
+"""
+
+import json
+import sys
+import os
+from pathlib import Path
+from typing import List, Dict, Any
+from collections import defaultdict
+import statistics
+
+# Known model memory footprints in GB — used to compute tok/s/GB efficiency metric
+MODEL_MEMORY_GB = {
+    "nano": 15,
+    "qwen": 30,
+    "super": 60,
+    "gpt-oss": 60,
+}
+
+class BenchmarkAnalyzer:
+    def __init__(self, results_dir: str = "./results"):
+        self.results_dir = Path(results_dir)
+        self.benchmarks: Dict[str, List[Dict]] = defaultdict(list)
+        self.load_benchmarks()
+    
+    def load_benchmarks(self):
+        """Load all benchmark results from jsonl files"""
+        if not self.results_dir.exists():
+            print(f"❌ Results directory not found: {self.results_dir}")
+            return
+        
+        for benchmark_dir in sorted(self.results_dir.iterdir()):
+            if not benchmark_dir.is_dir():
+                continue
+            
+            results_file = benchmark_dir / "results.jsonl"
+            if not results_file.exists():
+                continue
+            
+            print(f"📊 Loading: {benchmark_dir.name}")
+            with open(results_file) as f:
+                for line in f:
+                    if line.strip():
+                        try:
+                            result = json.loads(line)
+                            model = result.get("model", "unknown")
+                            self.benchmarks[model].append(result)
+                        except json.JSONDecodeError:
+                            continue
+    
+    def get_stats(self, model: str, test: str, metric: str) -> Dict[str, float]:
+        """Calculate statistics for a model's metric on a test"""
+        values = []
+        for result in self.benchmarks[model]:
+            if result.get("test") == test and metric in result:
+                val = result[metric]
+                if val not in (None, "N/A"):
+                    try:
+                        values.append(float(val))
+                    except (ValueError, TypeError):
+                        continue
+        
+        if not values:
+            return {}
+        
+        return {
+            "min": min(values),
+            "max": max(values),
+            "avg": statistics.mean(values),
+            "median": statistics.median(values),
+            "stdev": statistics.stdev(values) if len(values) > 1 else 0,
+            "count": len(values)
+        }
+    
+    def print_summary_table(self):
+        """Print summary comparison table"""
+        if not self.benchmarks:
+            print("❌ No benchmarks found")
+            return
+        
+        models = sorted(self.benchmarks.keys())
+        tests = set()
+        
+        for results in self.benchmarks.values():
+            for result in results:
+                tests.add(result.get("test"))
+
+        # Exclude records with special display modes from the flat summary
+        EXCLUDED = {"niah", "memory_baseline", "pareto"}
+        tests = sorted(t for t in tests if t not in EXCLUDED)
+
+        print("\n" + "="*115)
+        print("BENCHMARK SUMMARY")
+        print("="*115)
+
+        for test in tests:
+            # Per-test column labels
+            if test == "code_generation":
+                acc_col_label = "code_passes_tests"
+                acc_metric = "accuracy"  # stored as 'accuracy' in JSONL (same value)
+            elif test == "planning":
+                acc_col_label = "step_coverage"
+                acc_metric = "step_coverage"
+            elif test in ("tool_calling", "instruction_following"):
+                acc_col_label = "accuracy"
+                acc_metric = "accuracy"
+            else:
+                acc_col_label = "accuracy"
+                acc_metric = "accuracy"
+
+            print(f"\n### {test.upper()} ###\n")
+            print(f"{'Model':<20} {'Throughput (tok/s)':<25} {'Latency (ms/tok)':<25} {acc_col_label:<20} {'Efficiency (tok/s/GB)':<22}")
+            print("-" * 112)
+
+            for model in models:
+                throughput_stats = self.get_stats(model, test, "throughput_tps")
+                latency_stats = self.get_stats(model, test, "latency_ms_per_token")
+                accuracy_stats = self.get_stats(model, test, acc_metric)
+
+                throughput_str = f"{throughput_stats.get('avg', 0):.2f} ± {throughput_stats.get('stdev', 0):.2f}" if throughput_stats else "N/A"
+                latency_str = f"{latency_stats.get('avg', 0):.2f} ± {latency_stats.get('stdev', 0):.2f}" if latency_stats else "N/A"
+                accuracy_str = f"{accuracy_stats.get('avg', 0):.2%}" if accuracy_stats else "N/A"
+
+                mem_gb = MODEL_MEMORY_GB.get(model)
+                if mem_gb and throughput_stats:
+                    efficiency_str = f"{throughput_stats.get('avg', 0) / mem_gb:.2f}"
+                else:
+                    efficiency_str = "N/A"
+
+                print(f"{model:<20} {throughput_str:<25} {latency_str:<25} {accuracy_str:<20} {efficiency_str:<22}")
+    
+    def print_detailed_comparison(self, metric: str = "throughput_tps"):
+        """Print detailed comparison for a specific metric"""
+        if not self.benchmarks:
+            print("❌ No benchmarks found")
+            return
+        
+        models = sorted(self.benchmarks.keys())
+        tests = set()
+        
+        for results in self.benchmarks.values():
+            for result in results:
+                tests.add(result.get("test"))
+        
+        print(f"\n{'DETAILED COMPARISON - ' + metric.upper()}")
+        print("="*80)
+        
+        for test in sorted(tests):
+            print(f"\n{test}:")
+            for model in models:
+                stats = self.get_stats(model, test, metric)
+                if stats:
+                    avg = stats.get("avg", 0)
+                    stdev = stats.get("stdev", 0)
+                    count = stats.get("count", 0)
+                    print(f"  {model:<20} avg={avg:>10.2f} ± {stdev:>6.2f} (n={count})")
+    
+    def print_model_ranking(self, test: str = "basic_prompt", metric: str = "throughput_tps"):
+        """Rank models by metric on a specific test"""
+        rankings = []
+        
+        for model in self.benchmarks.keys():
+            stats = self.get_stats(model, test, metric)
+            if stats and "avg" in stats:
+                rankings.append((model, stats["avg"]))
+        
+        rankings.sort(key=lambda x: x[1], reverse=(metric == "throughput_tps"))
+        
+        print(f"\nRanking by {metric} ({test}):")
+        print("-" * 50)
+        for i, (model, value) in enumerate(rankings, 1):
+            print(f"{i}. {model:<20} {value:>10.2f}")
+    
+    def export_csv(self, output_file: str = "comparison.csv"):
+        """Export results to CSV"""
+        import csv
+        
+        rows = []
+        for model, results in sorted(self.benchmarks.items()):
+            for result in results:
+                row = {"model": model, **result}
+                rows.append(row)
+        
+        if not rows:
+            print("❌ No results to export")
+            return
+        
+        with open(output_file, "w", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=rows[0].keys())
+            writer.writeheader()
+            writer.writerows(rows)
+        
+        print(f"✅ Exported to {output_file}")
+    
+    def print_performance_chart(self, metric: str = "throughput_tps"):
+        """Print ASCII chart comparing models"""
+        if not self.benchmarks:
+            print("❌ No benchmarks found")
+            return
+        
+        models = sorted(self.benchmarks.keys())
+        
+        # Collect average values
+        values = {}
+        for model in models:
+            all_values = []
+            for result in self.benchmarks[model]:
+                if metric in result and result[metric] not in (None, "N/A"):
+                    try:
+                        all_values.append(float(result[metric]))
+                    except (ValueError, TypeError):
+                        continue
+            
+            if all_values:
+                values[model] = statistics.mean(all_values)
+        
+        if not values:
+            print(f"❌ No data for metric: {metric}")
+            return
+        
+        # Normalize to scale
+        max_val = max(values.values())
+        min_val = min(values.values())
+        
+        print(f"\n{metric.upper()} Comparison")
+        print("=" * 60)
+        
+        for model in sorted(values.keys(), key=lambda m: values[m], reverse=True):
+            val = values[model]
+            pct = (val - min_val) / (max_val - min_val) * 100 if max_val > min_val else 50
+            bar_len = int(pct / 5)
+            bar = "█" * bar_len + "░" * (20 - bar_len)
+            print(f"{model:<20} {bar} {val:>8.2f}")
+
+    def print_pareto_profile(self):
+        """Print throughput profile across workload types (short/balanced/prefill_heavy/decode_heavy)"""
+        pareto_results = []
+        for model, results in self.benchmarks.items():
+            for r in results:
+                if r.get("test") == "pareto":
+                    pareto_results.append({**r, "model": model})
+
+        if not pareto_results:
+            print("❌ No pareto results found (pareto runs by default; check results dir)")
+            return
+
+        models = sorted({r["model"] for r in pareto_results})
+        workloads = ["short", "balanced", "prefill_heavy", "decode_heavy"]
+        # Keep only workloads that actually appear in the data
+        present = {r.get("workload") for r in pareto_results}
+        workloads = [w for w in workloads if w in present]
+
+        # Build lookup: (model, workload) -> [throughput values]
+        cells: Dict[tuple, list] = defaultdict(list)
+        for r in pareto_results:
+            key = (r["model"], r.get("workload", ""))
+            if r.get("throughput_tps") not in (None, "N/A"):
+                try:
+                    cells[key].append(float(r["throughput_tps"]))
+                except (ValueError, TypeError):
+                    pass
+
+        isl_osl = {"short": "~128/128", "balanced": "~512/512",
+                   "prefill_heavy": "~2K/128", "decode_heavy": "~128/1K"}
+
+        print("\n" + "=" * 100)
+        print("PARETO WORKLOAD PROFILE — Throughput tok/s (ISL/OSL)")
+        print("=" * 100)
+
+        col_labels = [f"{w}\n({isl_osl.get(w, '')})" for w in workloads]
+        header = f"{'Model':<20}" + "".join(f"{w:<22}" for w in workloads) + "  Efficiency"
+        print(f"\n{header}")
+        print(f"{'':20}" + "".join(f"{'(ISL/OSL: '+isl_osl.get(w,'')+')':22}" for w in workloads))
+        print("-" * len(header))
+
+        for model in models:
+            row = f"{model:<20}"
+            throughputs = []
+            for wl in workloads:
+                vals = cells.get((model, wl), [])
+                if vals:
+                    avg = statistics.mean(vals)
+                    throughputs.append(avg)
+                    row += f"{avg:.1f} tok/s".ljust(22)
+                else:
+                    row += "N/A".ljust(22)
+            mem_gb = MODEL_MEMORY_GB.get(model)
+            if mem_gb and throughputs:
+                overall_avg = statistics.mean(throughputs)
+                row += f"  {overall_avg / mem_gb:.2f} tok/s/GB"
+            print(row)
+
+    def print_niah_grid(self):
+        """Print accuracy grid for Needle in a Haystack results: rows=model, cols=size×depth"""
+        niah_results = []
+        for model, results in self.benchmarks.items():
+            for r in results:
+                if r.get("test") == "niah":
+                    niah_results.append({**r, "model": model})
+
+        if not niah_results:
+            print("❌ No NIAH results found (run with --niah flag)")
+            return
+
+        models = sorted({r["model"] for r in niah_results})
+        sizes = sorted({r["haystack_tokens"] for r in niah_results})
+        depths = sorted({r["needle_depth_pct"] for r in niah_results})
+
+        # Build lookup: (model, size, depth) -> [accuracy values]
+        cells: Dict[tuple, list] = defaultdict(list)
+        for r in niah_results:
+            key = (r["model"], r["haystack_tokens"], r["needle_depth_pct"])
+            if r.get("accuracy") is not None:
+                cells[key].append(float(r["accuracy"]))
+
+        print("\n" + "=" * 100)
+        print("NEEDLE IN A HAYSTACK — ACCURACY GRID")
+        print("=" * 100)
+
+        # Column headers: size@depth%
+        col_labels = [f"{s}tok@{d}%" for s in sizes for d in depths]
+        header = f"{'Model':<20}" + "".join(f"{c:<16}" for c in col_labels) + "  Overall"
+        print(f"\n{header}")
+        print("-" * len(header))
+
+        for model in models:
+            row = f"{model:<20}"
+            all_vals = []
+            for size in sizes:
+                for depth in depths:
+                    vals = cells.get((model, size, depth), [])
+                    if vals:
+                        avg = statistics.mean(vals)
+                        all_vals.extend(vals)
+                        row += f"{avg:.0%}".ljust(16)
+                    else:
+                        row += "N/A".ljust(16)
+            overall = f"{statistics.mean(all_vals):.0%}" if all_vals else "N/A"
+            row += f"  {overall}"
+            print(row)
+
+
+def main():
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Analyze model benchmarks")
+    parser.add_argument("--results-dir", default="./results", help="Results directory")
+    parser.add_argument("--summary", action="store_true", help="Print summary table")
+    parser.add_argument("--pareto", action="store_true", help="Print Pareto workload throughput profile")
+    parser.add_argument("--niah", action="store_true", help="Print NIAH accuracy grid")
+    parser.add_argument("--detailed", action="store_true", help="Print detailed comparison")
+    parser.add_argument("--metric", default="throughput_tps", help="Metric to compare (default: throughput_tps)")
+    parser.add_argument("--test", default="basic_prompt", help="Test to analyze (default: basic_prompt)")
+    parser.add_argument("--rank", action="store_true", help="Print model rankings")
+    parser.add_argument("--chart", action="store_true", help="Print ASCII chart")
+    parser.add_argument("--export", help="Export to CSV file")
+
+    args = parser.parse_args()
+
+    analyzer = BenchmarkAnalyzer(args.results_dir)
+
+    if not args.summary and not args.detailed and not args.rank and not args.chart and not args.export and not args.niah and not args.pareto:
+        args.summary = True  # Default action
+
+    if args.summary:
+        analyzer.print_summary_table()
+
+    if args.pareto:
+        analyzer.print_pareto_profile()
+
+    if args.niah:
+        analyzer.print_niah_grid()
+
+    if args.detailed:
+        analyzer.print_detailed_comparison(args.metric)
+
+    if args.rank:
+        analyzer.print_model_ranking(args.test, args.metric)
+
+    if args.chart:
+        analyzer.print_performance_chart(args.metric)
+
+    if args.export:
+        analyzer.export_csv(args.export)
+
+if __name__ == "__main__":
+    main()

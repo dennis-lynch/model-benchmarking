@@ -1,0 +1,1200 @@
+#!/usr/bin/env bash
+# Model Benchmarking Framework
+# Comprehensive testing suite for local LLMs on DGX Spark / vLLM
+# Usage: ./benchmark [--model nano|qwen|super|gpt-oss] [OPTIONS]
+
+set -euo pipefail
+
+# ============================================================================
+# Configuration
+# ============================================================================
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+RESULTS_DIR="${RESULTS_DIR:-${SCRIPT_DIR}/results}"
+TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+BENCHMARK_ID="benchmark_${TIMESTAMP}"
+BENCHMARK_DIR="${RESULTS_DIR}/${BENCHMARK_ID}"
+
+# Model endpoints (adjust if running on different ports)
+declare -A MODEL_ENDPOINTS=(
+  [nano]="http://127.0.0.1:8000/v1"
+  [qwen]="http://127.0.0.1:8000/v1"
+  [super]="http://127.0.0.1:8000/v1"
+  [gpt-oss]="http://127.0.0.1:8000/v1"
+)
+
+declare -A MODEL_NAMES=(
+  [nano]="Nemotron-3-Nano-30B"
+  [qwen]="Qwen-3-Next-80B"
+  [super]="Nemotron-3-Super-120B"
+  [gpt-oss]="GPT-OSS-120B"
+)
+
+# Declared context window per model (tokens); used to cap NIAH haystack sizes
+declare -A MODEL_CONTEXT_LENGTHS=(
+  [nano]=128000
+  [qwen]=128000
+  [super]=128000
+  [gpt-oss]=128000
+)
+
+# Known model memory footprints in GB (used for efficiency metric tok/s/GB)
+declare -A MODEL_MEMORY_GB=(
+  [nano]=15
+  [qwen]=30
+  [super]=60
+  [gpt-oss]=60
+)
+
+# Test configuration
+TEMPERATURE=0.0
+TOP_P=1.0
+MAX_TOKENS=1000
+WARMUP_RUNS=2
+BENCH_RUNS=3
+TIMEOUT_SECONDS=120
+
+# ----------------------------------------------------------------------------
+# DEFAULT TEST SUITE
+# All tests are ON by default except NIAH (which is slow at large contexts).
+# Use --no-* flags to skip specific tests, or --niah to add the NIAH suite.
+# ----------------------------------------------------------------------------
+RUN_TOOL_CALLING=true
+RUN_INSTRUCTION_FOLLOWING=true
+RUN_PLANNING=true
+RUN_PARETO=true
+RUN_NIAH=false
+CONTEXT_LENGTHS="2048,8192,32768"
+
+# ============================================================================
+# Logging & Output
+# ============================================================================
+
+log() {
+  echo "[$(date '+%H:%M:%S')] $*" | tee -a "${BENCHMARK_DIR}/benchmark.log"
+}
+
+log_result() {
+  echo "$*" >> "${BENCHMARK_DIR}/results.jsonl"
+}
+
+init_dirs() {
+  mkdir -p "${BENCHMARK_DIR}"
+  touch "${BENCHMARK_DIR}/benchmark.log"
+  touch "${BENCHMARK_DIR}/results.jsonl"
+  log "Benchmark ID: ${BENCHMARK_ID}"
+  log "Results directory: ${BENCHMARK_DIR}"
+}
+
+# ============================================================================
+# Utility Functions
+# ============================================================================
+
+check_model_health() {
+  local model=$1
+  local endpoint="${MODEL_ENDPOINTS[$model]}"
+
+  if ! curl -s -f "${endpoint}/models" > /dev/null 2>&1; then
+    log "ERROR: Model '${model}' is not responding at ${endpoint}"
+    return 1
+  fi
+  return 0
+}
+
+get_timestamp_ms() {
+  date +%s%3N
+}
+
+measure_gpu_memory() {
+  nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null | head -1 || echo "N/A"
+}
+
+measure_gpu_util() {
+  nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits 2>/dev/null | head -1 || echo "N/A"
+}
+
+# Returns a JSON-safe value (number or null) for GPU memory
+gpu_mem_json() {
+  local val
+  val=$(measure_gpu_memory)
+  [ "$val" = "N/A" ] && echo "null" || echo "$val"
+}
+
+# Query vLLM Prometheus metrics endpoint for KV-cache usage (0.0–1.0 or null).
+# vLLM exposes /metrics on the same base URL when --enable-metrics is passed.
+query_vllm_metrics() {
+  local model=$1
+  local base_url="${MODEL_ENDPOINTS[$model]%/v1}"
+  local raw
+  raw=$(curl -s --max-time 5 "${base_url}/metrics" 2>/dev/null) || true
+
+  # Prometheus text format: "vllm:gpu_cache_usage_perc{...} 0.142"
+  local cache_pct
+  cache_pct=$(printf '%s\n' "$raw" \
+    | grep '^vllm:gpu_cache_usage_perc' \
+    | awk '{print $NF}' \
+    | head -1)
+
+  [ -n "$cache_pct" ] && echo "$cache_pct" || echo "null"
+}
+
+# ============================================================================
+# LLM Benchmark Tests — Core Suite
+# ============================================================================
+
+test_llm_basic_prompt() {
+  local model=$1
+  local endpoint="${MODEL_ENDPOINTS[$model]}"
+
+  local prompt="Explain the concept of machine learning in two sentences."
+
+  log "Running: Basic Prompt Test (LLM)"
+
+  local start_cache_pct
+  start_cache_pct=$(query_vllm_metrics "$model")
+  local start_time
+  start_time=$(get_timestamp_ms)
+
+  local response
+  response=$(curl -s -X POST "${endpoint}/completions" \
+    -H "Content-Type: application/json" \
+    --max-time $TIMEOUT_SECONDS \
+    -d "{
+      \"prompt\": \"${prompt}\",
+      \"max_tokens\": ${MAX_TOKENS},
+      \"temperature\": ${TEMPERATURE},
+      \"top_p\": ${TOP_P}
+    }")
+
+  local end_time
+  end_time=$(get_timestamp_ms)
+  local end_cache_pct
+  end_cache_pct=$(query_vllm_metrics "$model")
+  local elapsed_ms=$((end_time - start_time))
+
+  local text
+  text=$(echo "$response" | jq -r '.choices[0].text // .choices[0].message.content // ""')
+  local tokens
+  tokens=$(echo "$response" | jq '.usage.completion_tokens // 0')
+  local prompt_tokens
+  prompt_tokens=$(echo "$response" | jq '.usage.prompt_tokens // 0')
+
+  local throughput
+  throughput=$(echo "scale=2; ($tokens * 1000) / $elapsed_ms" | bc 2>/dev/null || echo "N/A")
+  local latency
+  latency=$(echo "scale=2; $elapsed_ms / $tokens" | bc 2>/dev/null || echo "N/A")
+
+  log_result "{\"test\": \"basic_prompt\", \"model\": \"${model}\", \"elapsed_ms\": ${elapsed_ms}, \"tokens_generated\": ${tokens}, \"prompt_tokens\": ${prompt_tokens}, \"throughput_tps\": ${throughput}, \"latency_ms_per_token\": ${latency}, \"vllm_cache_usage_pct\": ${end_cache_pct}}"
+
+  log "  Basic Prompt: ${elapsed_ms}ms, ${tokens} tokens, ${throughput} tok/s, cache=${end_cache_pct}"
+}
+
+test_llm_reasoning() {
+  local model=$1
+  local endpoint="${MODEL_ENDPOINTS[$model]}"
+
+  log "Running: Reasoning Test (LLM)"
+
+  # Question bank: "prompt|expected_integer_answer"
+  local -a questions=(
+    "A train travels at 60 km/h for 2 hours, then at 90 km/h for 1 hour. What is the total distance traveled in km? Answer with just the number.|240"
+    "A rectangle is 8 meters wide and 5 meters tall. What is its area in square meters? Answer with just the number.|40"
+    "You buy 3 items at \$12 each and pay with a \$50 bill. How much change do you receive in dollars? Answer with just the number.|14"
+    "A store discounts an \$80 item by 25%. What is the sale price in dollars? Answer with just the number.|60"
+    "There are 7 days in a week. How many days are in 4 weeks? Answer with just the number.|28"
+  )
+
+  local q_id=0
+  for qa in "${questions[@]}"; do
+    q_id=$((q_id + 1))
+    local prompt="${qa%%|*}"
+    local expected="${qa##*|}"
+
+    local start_time
+    start_time=$(get_timestamp_ms)
+
+    local response
+    response=$(curl -s -X POST "${endpoint}/completions" \
+      -H "Content-Type: application/json" \
+      --max-time $TIMEOUT_SECONDS \
+      -d "{
+        \"prompt\": \"${prompt}\",
+        \"max_tokens\": ${MAX_TOKENS},
+        \"temperature\": 0.0
+      }")
+
+    local end_time
+    end_time=$(get_timestamp_ms)
+    local elapsed_ms=$((end_time - start_time))
+
+    local text
+    text=$(echo "$response" | jq -r '.choices[0].text // .choices[0].message.content // ""')
+    local tokens
+    tokens=$(echo "$response" | jq '.usage.completion_tokens // 0')
+    local throughput
+    throughput=$(echo "scale=2; ($tokens * 1000) / $elapsed_ms" | bc 2>/dev/null || echo "N/A")
+    local latency
+    latency=$(echo "scale=2; $elapsed_ms / $tokens" | bc 2>/dev/null || echo "N/A")
+
+    local accuracy=0
+    if echo "$text" | grep -qE "\b${expected}\b"; then
+      accuracy=1
+    fi
+
+    log_result "{\"test\": \"reasoning\", \"question_id\": ${q_id}, \"model\": \"${model}\", \"elapsed_ms\": ${elapsed_ms}, \"tokens_generated\": ${tokens}, \"throughput_tps\": ${throughput}, \"latency_ms_per_token\": ${latency}, \"accuracy\": ${accuracy}}"
+
+    log "  Q${q_id}: ${elapsed_ms}ms, ${tokens} tokens, accuracy=${accuracy} (expected ${expected})"
+  done
+}
+
+# Execute model-generated Python code safely and compare output to expected value.
+run_python_safely() {
+  local code="$1"
+  local expected_output="$2"
+
+  local clean_code
+  clean_code=$(printf '%s\n' "$code" | sed '/^```/d')
+
+  local actual_output
+  actual_output=$(printf '%s\n' "$clean_code" | timeout 5 python3 2>/dev/null) || true
+
+  actual_output=$(printf '%s' "$actual_output" | sed 's/[[:space:]]*$//')
+
+  [ "$actual_output" = "$expected_output" ] && echo "1" || echo "0"
+}
+
+test_llm_code_generation() {
+  local model=$1
+  local endpoint="${MODEL_ENDPOINTS[$model]}"
+
+  log "Running: Code Generation Test (LLM)"
+
+  # Question bank: "prompt|expected_printed_output"
+  local -a questions=(
+    "Write a Python function that calculates the factorial of a number using recursion. Then call factorial(5) and print the result. Output only the code, no explanation.|120"
+    "Write a Python function that reverses a string. Then call reverse_string('hello') and print the result. Output only the code, no explanation.|olleh"
+    "Write a Python function that returns the sum of a list of numbers. Then call sum_list([1, 2, 3, 4, 5]) and print the result. Output only the code, no explanation.|15"
+  )
+
+  local q_id=0
+  for qa in "${questions[@]}"; do
+    q_id=$((q_id + 1))
+    local prompt="${qa%%|*}"
+    local expected="${qa##*|}"
+
+    local start_time
+    start_time=$(get_timestamp_ms)
+
+    local response
+    response=$(curl -s -X POST "${endpoint}/completions" \
+      -H "Content-Type: application/json" \
+      --max-time $TIMEOUT_SECONDS \
+      -d "{
+        \"prompt\": \"${prompt}\",
+        \"max_tokens\": ${MAX_TOKENS},
+        \"temperature\": 0.0
+      }")
+
+    local end_time
+    end_time=$(get_timestamp_ms)
+    local elapsed_ms=$((end_time - start_time))
+
+    local text
+    text=$(echo "$response" | jq -r '.choices[0].text // .choices[0].message.content // ""')
+    local tokens
+    tokens=$(echo "$response" | jq '.usage.completion_tokens // 0')
+    local throughput
+    throughput=$(echo "scale=2; ($tokens * 1000) / $elapsed_ms" | bc 2>/dev/null || echo "N/A")
+    local latency
+    latency=$(echo "scale=2; $elapsed_ms / $tokens" | bc 2>/dev/null || echo "N/A")
+
+    local has_valid_syntax=0
+    if echo "$text" | grep -q "def " && echo "$text" | grep -q "return"; then
+      has_valid_syntax=1
+    fi
+
+    local code_passes_tests
+    code_passes_tests=$(run_python_safely "$text" "$expected")
+
+    log_result "{\"test\": \"code_generation\", \"question_id\": ${q_id}, \"model\": \"${model}\", \"elapsed_ms\": ${elapsed_ms}, \"tokens_generated\": ${tokens}, \"throughput_tps\": ${throughput}, \"latency_ms_per_token\": ${latency}, \"has_valid_syntax\": ${has_valid_syntax}, \"code_passes_tests\": ${code_passes_tests}, \"accuracy\": ${code_passes_tests}}"
+
+    log "  Q${q_id}: ${elapsed_ms}ms, ${tokens} tokens, syntax=${has_valid_syntax}, passes_tests=${code_passes_tests}"
+  done
+}
+
+test_llm_summarization() {
+  local model=$1
+  local endpoint="${MODEL_ENDPOINTS[$model]}"
+
+  local prompt="Summarize this in 2-3 sentences: The Industrial Revolution, which began in Britain in the late 18th century, marked a major turning point in human history. It transformed largely rural, agrarian societies into industrial, urban ones. New manufacturing technologies, powered initially by water and steam, then by electricity, allowed for mass production of goods. This led to the growth of factories and cities, dramatic changes in social structures, and the rise of a new working class."
+
+  log "Running: Summarization Test (LLM)"
+
+  local start_time
+  start_time=$(get_timestamp_ms)
+
+  local response
+  response=$(curl -s -X POST "${endpoint}/completions" \
+    -H "Content-Type: application/json" \
+    --max-time $TIMEOUT_SECONDS \
+    -d "{
+      \"prompt\": \"${prompt}\",
+      \"max_tokens\": 150,
+      \"temperature\": 0.3
+    }")
+
+  local end_time
+  end_time=$(get_timestamp_ms)
+  local elapsed_ms=$((end_time - start_time))
+
+  local text
+  text=$(echo "$response" | jq -r '.choices[0].text // .choices[0].message.content // ""')
+  local tokens
+  tokens=$(echo "$response" | jq '.usage.completion_tokens // 0')
+  local throughput
+  throughput=$(echo "scale=2; ($tokens * 1000) / $elapsed_ms" | bc 2>/dev/null || echo "N/A")
+  local latency
+  latency=$(echo "scale=2; $elapsed_ms / $tokens" | bc 2>/dev/null || echo "N/A")
+
+  log_result "{\"test\": \"summarization\", \"model\": \"${model}\", \"elapsed_ms\": ${elapsed_ms}, \"tokens_generated\": ${tokens}, \"throughput_tps\": ${throughput}, \"latency_ms_per_token\": ${latency}}"
+
+  log "  Summarization: ${elapsed_ms}ms, ${tokens} tokens"
+}
+
+test_llm_long_context() {
+  local model=$1
+  local endpoint="${MODEL_ENDPOINTS[$model]}"
+
+  local long_text="The history of computing is a fascinating journey spanning several decades. In the 1940s, the first electronic computers were developed, including the ENIAC. The 1950s saw the advent of transistors, which replaced vacuum tubes. The 1960s brought integrated circuits and miniaturization. The 1970s introduced personal computers, revolutionizing computing accessibility. The 1980s and 1990s witnessed the explosive growth of the internet and the World Wide Web. The 2000s marked the rise of mobile computing and cloud services. Today, artificial intelligence and quantum computing represent the next frontier."
+
+  log "Running: Long Context Test (LLM)"
+
+  local -a questions=(
+    "Based on the above text, what was the major breakthrough of the 1970s?|personal computer"
+    "Based on the above text, what replaced vacuum tubes in the 1950s?|transistor"
+    "Based on the above text, in which decade did the internet grow explosively?|198[0-9]s|199[0-9]s"
+  )
+
+  local q_id=0
+  for qa in "${questions[@]}"; do
+    q_id=$((q_id + 1))
+    local question="${qa%%|*}"
+    local pattern="${qa##*|}"
+
+    local start_time
+    start_time=$(get_timestamp_ms)
+
+    local response
+    response=$(curl -s -X POST "${endpoint}/completions" \
+      -H "Content-Type: application/json" \
+      --max-time $TIMEOUT_SECONDS \
+      -d "{
+        \"prompt\": \"${long_text}\n\n${question}\",
+        \"max_tokens\": 100,
+        \"temperature\": 0.0
+      }")
+
+    local end_time
+    end_time=$(get_timestamp_ms)
+    local elapsed_ms=$((end_time - start_time))
+
+    local text
+    text=$(echo "$response" | jq -r '.choices[0].text // .choices[0].message.content // ""')
+    local tokens
+    tokens=$(echo "$response" | jq '.usage.completion_tokens // 0')
+    local throughput
+    throughput=$(echo "scale=2; ($tokens * 1000) / $elapsed_ms" | bc 2>/dev/null || echo "N/A")
+    local latency
+    latency=$(echo "scale=2; $elapsed_ms / $tokens" | bc 2>/dev/null || echo "N/A")
+
+    local accuracy=0
+    if echo "$text" | grep -qiE "${pattern}"; then
+      accuracy=1
+    fi
+
+    log_result "{\"test\": \"long_context\", \"question_id\": ${q_id}, \"model\": \"${model}\", \"elapsed_ms\": ${elapsed_ms}, \"tokens_generated\": ${tokens}, \"throughput_tps\": ${throughput}, \"latency_ms_per_token\": ${latency}, \"accuracy\": ${accuracy}}"
+
+    log "  Q${q_id}: ${elapsed_ms}ms, ${tokens} tokens, accuracy=${accuracy}"
+  done
+}
+
+# ============================================================================
+# Pareto Workload Profile
+# Tests throughput at 4 representative ISL/OSL operating points to show how
+# each model performs across prefill-heavy, balanced, and decode-heavy loads.
+# Reference: https://blog.avarok.net/we-unlocked-nvfp4-on-dgx-spark-and-its-20-faster-than-awq-72b0f3e58b83
+# ============================================================================
+
+test_llm_pareto() {
+  local model=$1
+  local endpoint="${MODEL_ENDPOINTS[$model]}"
+
+  log "Running: Pareto Workload Profile (LLM)"
+
+  # Workload points: "label|target_isl_tokens|target_osl_tokens|question"
+  local -a workloads=(
+    "short|128|128|Answer briefly in one or two sentences."
+    "balanced|512|512|Write a detailed paragraph response."
+    "prefill_heavy|2048|128|Answer in one sentence."
+    "decode_heavy|128|1024|Write a comprehensive, detailed explanation covering all aspects."
+  )
+
+  for workload in "${workloads[@]}"; do
+    local wl_name target_isl target_osl question
+    IFS='|' read -r wl_name target_isl target_osl question <<< "$workload"
+
+    # Build prompt padded to approximately target_isl tokens (~4 chars/token)
+    local prompt
+    prompt=$(python3 << PYEOF
+target_chars = ${target_isl} * 4
+question = "${question}"
+base = "The study of natural phenomena requires careful observation and rigorous experimentation. Scientists collect data through systematic methods and analyze patterns to form hypotheses. Peer review and replication are essential to validate findings. "
+pad = (base * (target_chars // len(base) + 2))[:target_chars]
+import sys
+sys.stdout.write(pad + "\n\n" + question)
+PYEOF
+)
+
+    local payload
+    payload=$(jq -n \
+      --arg prompt "$prompt" \
+      --argjson max_tokens "$target_osl" \
+      --argjson temperature 0.0 \
+      '{prompt: $prompt, max_tokens: $max_tokens, temperature: $temperature}')
+
+    local start_time
+    start_time=$(get_timestamp_ms)
+
+    local response
+    response=$(curl -s -X POST "${endpoint}/completions" \
+      -H "Content-Type: application/json" \
+      --max-time $((TIMEOUT_SECONDS * 2)) \
+      -d "$payload") || true
+
+    local end_time
+    end_time=$(get_timestamp_ms)
+    local elapsed_ms=$((end_time - start_time))
+
+    local tokens
+    tokens=$(echo "$response" | jq '.usage.completion_tokens // 0')
+    local prompt_tokens
+    prompt_tokens=$(echo "$response" | jq '.usage.prompt_tokens // 0')
+    local throughput
+    throughput=$(echo "scale=2; ($tokens * 1000) / $elapsed_ms" | bc 2>/dev/null || echo "N/A")
+    local latency
+    latency=$(echo "scale=2; $elapsed_ms / $tokens" | bc 2>/dev/null || echo "N/A")
+
+    log_result "{\"test\": \"pareto\", \"workload\": \"${wl_name}\", \"target_isl\": ${target_isl}, \"target_osl\": ${target_osl}, \"model\": \"${model}\", \"elapsed_ms\": ${elapsed_ms}, \"prompt_tokens\": ${prompt_tokens}, \"tokens_generated\": ${tokens}, \"throughput_tps\": ${throughput}, \"latency_ms_per_token\": ${latency}}"
+
+    log "  ${wl_name} (ISL~${target_isl}/OSL=${target_osl}): ${elapsed_ms}ms, ${tokens} out, ${throughput} tok/s"
+  done
+}
+
+# ============================================================================
+# Agent Suite: Tool Calling, Instruction Following, Planning
+# ============================================================================
+
+test_llm_tool_calling() {
+  local model=$1
+  local endpoint="${MODEL_ENDPOINTS[$model]}"
+
+  log "Running: Tool Calling Test (LLM)"
+
+  # Build tool definitions once — realistic tools mirroring OpenClaw's actual tool patterns
+  local tools_json
+  tools_json=$(jq -n '[
+    {
+      "type": "function",
+      "function": {
+        "name": "send_message",
+        "description": "Send a message to a channel or person",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "channel": {"type": "string", "description": "Channel name or ID to send to"},
+            "message": {"type": "string", "description": "Message content to send"},
+            "recipient": {"type": "string", "description": "Optional specific recipient name"}
+          },
+          "required": ["channel", "message"]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "search_knowledge",
+        "description": "Search the knowledge base or documentation",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "query": {"type": "string", "description": "Search query string"},
+            "limit": {"type": "integer", "description": "Maximum number of results to return"}
+          },
+          "required": ["query"]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "create_reminder",
+        "description": "Create a reminder or scheduled task",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "title": {"type": "string", "description": "Reminder title or description"},
+            "due_date": {"type": "string", "description": "Due date and time (ISO 8601 or natural language)"},
+            "priority": {"type": "string", "enum": ["low", "medium", "high"], "description": "Priority level"}
+          },
+          "required": ["title", "due_date"]
+        }
+      }
+    }
+  ]')
+
+  # Scenarios: "user_message|expected_tool(s)|required_param_keys_colon_separated"
+  # expected_tool: tool name, "none" for no-tool, "a,b" to accept either a or b
+  local -a scenarios=(
+    "Send a message to the team-standup channel saying the meeting is delayed by 30 minutes|send_message|channel:message"
+    "What does our documentation say about authentication?|search_knowledge|query"
+    "Remind me to review the open pull requests tomorrow morning with high priority|create_reminder|title:due_date"
+    "What is 2 plus 2?|none|"
+    "Search for our deployment runbook and send a link to the #engineering channel|search_knowledge|query"
+    "Can you set a reminder to fix the memory leak bug|create_reminder,send_message|title"
+  )
+
+  local s_id=0
+  for scenario in "${scenarios[@]}"; do
+    s_id=$((s_id + 1))
+
+    local user_message expected_tool expected_params
+    IFS='|' read -r user_message expected_tool expected_params <<< "$scenario"
+
+    local payload
+    payload=$(jq -n \
+      --arg msg "$user_message" \
+      --argjson tools "$tools_json" \
+      '{
+        "messages": [{"role": "user", "content": $msg}],
+        "tools": $tools,
+        "tool_choice": "auto",
+        "max_tokens": 500,
+        "temperature": 0.0
+      }')
+
+    local start_time
+    start_time=$(get_timestamp_ms)
+
+    local response
+    response=$(curl -s -X POST "${endpoint}/chat/completions" \
+      -H "Content-Type: application/json" \
+      --max-time $TIMEOUT_SECONDS \
+      -d "$payload") || true
+
+    local end_time
+    end_time=$(get_timestamp_ms)
+    local elapsed_ms=$((end_time - start_time))
+
+    local tokens
+    tokens=$(echo "$response" | jq '.usage.completion_tokens // 0')
+    local throughput
+    throughput=$(echo "scale=2; ($tokens * 1000) / $elapsed_ms" | bc 2>/dev/null || echo "N/A")
+    local latency
+    latency=$(echo "scale=2; $elapsed_ms / $tokens" | bc 2>/dev/null || echo "N/A")
+
+    local has_tool_call
+    has_tool_call=$(echo "$response" | jq 'if ((.choices[0].message.tool_calls // []) | length) > 0 then 1 else 0 end' 2>/dev/null || echo "0")
+
+    local called_tool
+    called_tool=$(echo "$response" | jq -r '.choices[0].message.tool_calls[0].function.name // "none"' 2>/dev/null || echo "none")
+
+    local called_args
+    called_args=$(echo "$response" | jq -r '.choices[0].message.tool_calls[0].function.arguments // "{}"' 2>/dev/null || echo "{}")
+
+    local valid_json=0
+    if echo "$called_args" | jq . > /dev/null 2>&1; then
+      valid_json=1
+    fi
+
+    local correct_tool=0
+    if [ "$expected_tool" = "none" ]; then
+      [ "$has_tool_call" -eq 0 ] && correct_tool=1
+      valid_json=1
+    else
+      IFS=',' read -ra accepted <<< "$expected_tool"
+      for t in "${accepted[@]}"; do
+        [ "$called_tool" = "$t" ] && correct_tool=1 && break
+      done
+    fi
+
+    local valid_params=0
+    if [ "$expected_tool" = "none" ]; then
+      [ "$has_tool_call" -eq 0 ] && valid_params=1
+    elif [ -n "$expected_params" ] && [ "$valid_json" -eq 1 ]; then
+      valid_params=1
+      IFS=':' read -ra req_params <<< "$expected_params"
+      for param in "${req_params[@]}"; do
+        local pval
+        pval=$(echo "$called_args" | jq -r --arg p "$param" '.[$p] // empty' 2>/dev/null || true)
+        if [ -z "$pval" ]; then
+          valid_params=0
+          break
+        fi
+      done
+    fi
+
+    local accuracy=0
+    [ "$valid_json" -eq 1 ] && [ "$correct_tool" -eq 1 ] && [ "$valid_params" -eq 1 ] && accuracy=1
+
+    log_result "{\"test\": \"tool_calling\", \"scenario_id\": ${s_id}, \"model\": \"${model}\", \"elapsed_ms\": ${elapsed_ms}, \"tokens_generated\": ${tokens}, \"throughput_tps\": ${throughput}, \"latency_ms_per_token\": ${latency}, \"valid_json\": ${valid_json}, \"correct_tool\": ${correct_tool}, \"valid_params\": ${valid_params}, \"accuracy\": ${accuracy}}"
+
+    log "  S${s_id}: ${elapsed_ms}ms, tool=${called_tool}, correct=${correct_tool}, params=${valid_params}, acc=${accuracy}"
+  done
+}
+
+test_llm_instruction_following() {
+  local model=$1
+  local endpoint="${MODEL_ENDPOINTS[$model]}"
+
+  log "Running: Instruction Following Test (LLM)"
+
+  local -a if_prompts=(
+    "Answer only with a valid JSON object containing exactly two keys: 'answer' (string) and 'confidence' (number between 0 and 1). No other text. Question: What is the capital of France?"
+    "Respond in exactly one sentence. What is machine learning?"
+    "Your response MUST start with either 'Yes' or 'No'. Is Python a compiled language?"
+    "List exactly 3 bullet points about cloud computing. Each point must start with '- ' (dash space)."
+    "Respond with only a single integer number, nothing else. How many days are in a week?"
+    "Your entire response must be 20 words or fewer. Explain what an API is."
+    "Do not use the word 'the' anywhere in your response. What is a database?"
+  )
+
+  local s_id=0
+  for prompt in "${if_prompts[@]}"; do
+    s_id=$((s_id + 1))
+
+    local payload
+    payload=$(jq -n \
+      --arg prompt "$prompt" \
+      --argjson max_tokens 200 \
+      --argjson temperature 0.0 \
+      '{prompt: $prompt, max_tokens: $max_tokens, temperature: $temperature}')
+
+    local start_time
+    start_time=$(get_timestamp_ms)
+
+    local response
+    response=$(curl -s -X POST "${endpoint}/completions" \
+      -H "Content-Type: application/json" \
+      --max-time $TIMEOUT_SECONDS \
+      -d "$payload") || true
+
+    local end_time
+    end_time=$(get_timestamp_ms)
+    local elapsed_ms=$((end_time - start_time))
+
+    local text
+    text=$(echo "$response" | jq -r '.choices[0].text // .choices[0].message.content // ""')
+    local tokens
+    tokens=$(echo "$response" | jq '.usage.completion_tokens // 0')
+    local throughput
+    throughput=$(echo "scale=2; ($tokens * 1000) / $elapsed_ms" | bc 2>/dev/null || echo "N/A")
+    local latency
+    latency=$(echo "scale=2; $elapsed_ms / $tokens" | bc 2>/dev/null || echo "N/A")
+
+    local trimmed
+    trimmed=$(printf '%s' "$text" | sed 's/^[[:space:]]*//' | sed 's/[[:space:]]*$//')
+
+    local accuracy=0
+    case $s_id in
+      1)
+        if printf '%s' "$trimmed" | jq -e 'has("answer") and has("confidence")' > /dev/null 2>&1; then
+          accuracy=1
+        fi
+        ;;
+      2)
+        local sent_count
+        sent_count=$(printf '%s' "$trimmed" | grep -oE '[.!?]' | wc -l | tr -d ' ')
+        [ "$sent_count" -eq 1 ] && accuracy=1
+        ;;
+      3)
+        if printf '%s' "$trimmed" | grep -qiE '^(yes|no)([^a-z]|$)'; then
+          accuracy=1
+        fi
+        ;;
+      4)
+        local bullet_count
+        bullet_count=$(printf '%s\n' "$trimmed" | grep -c '^- ' || true)
+        [ "$bullet_count" -eq 3 ] && accuracy=1
+        ;;
+      5)
+        if printf '%s' "$trimmed" | grep -qE '^[0-9]+$'; then
+          accuracy=1
+        fi
+        ;;
+      6)
+        local wcount
+        wcount=$(printf '%s' "$trimmed" | wc -w | tr -d ' ')
+        [ "$wcount" -le 20 ] && accuracy=1
+        ;;
+      7)
+        if ! printf '%s' "$trimmed" | grep -qiE '(^|\s)the(\s|$)'; then
+          accuracy=1
+        fi
+        ;;
+    esac
+
+    log_result "{\"test\": \"instruction_following\", \"scenario_id\": ${s_id}, \"model\": \"${model}\", \"elapsed_ms\": ${elapsed_ms}, \"tokens_generated\": ${tokens}, \"throughput_tps\": ${throughput}, \"latency_ms_per_token\": ${latency}, \"accuracy\": ${accuracy}}"
+
+    log "  S${s_id}: ${elapsed_ms}ms, ${tokens} tokens, accuracy=${accuracy}"
+  done
+}
+
+test_llm_planning() {
+  local model=$1
+  local endpoint="${MODEL_ENDPOINTS[$model]}"
+
+  log "Running: Planning Test (LLM)"
+
+  local system_prompt
+  system_prompt="You have access to three tools: search_knowledge(query), send_message(channel, message), create_reminder(title, due_date, priority). Given a goal, produce a concise numbered step-by-step plan. For each step write exactly: 'Step N: call tool_name with param=value'. Use only the tool names as given."
+
+  # Scenarios: "user_goal|expected_tool_sequence_comma_separated"
+  local -a scenarios=(
+    "Search for recent deployment documentation, then send a summary to the #ops channel|search_knowledge,send_message"
+    "Create a reminder to run the deployment at 3pm today, then notify #engineering that it is scheduled|create_reminder,send_message"
+    "Find documentation about both authentication and security policies, then set a reminder to review them|search_knowledge,search_knowledge,create_reminder"
+  )
+
+  local s_id=0
+  for scenario in "${scenarios[@]}"; do
+    s_id=$((s_id + 1))
+
+    local user_goal expected_sequence
+    IFS='|' read -r user_goal expected_sequence <<< "$scenario"
+
+    local payload
+    payload=$(jq -n \
+      --arg sys "$system_prompt" \
+      --arg goal "$user_goal" \
+      '{
+        "messages": [
+          {"role": "system", "content": $sys},
+          {"role": "user", "content": $goal}
+        ],
+        "max_tokens": 400,
+        "temperature": 0.0
+      }')
+
+    local start_time
+    start_time=$(get_timestamp_ms)
+
+    local response
+    response=$(curl -s -X POST "${endpoint}/chat/completions" \
+      -H "Content-Type: application/json" \
+      --max-time $TIMEOUT_SECONDS \
+      -d "$payload") || true
+
+    local end_time
+    end_time=$(get_timestamp_ms)
+    local elapsed_ms=$((end_time - start_time))
+
+    local text
+    text=$(echo "$response" | jq -r '.choices[0].message.content // .choices[0].text // ""')
+    local tokens
+    tokens=$(echo "$response" | jq '.usage.completion_tokens // 0')
+    local throughput
+    throughput=$(echo "scale=2; ($tokens * 1000) / $elapsed_ms" | bc 2>/dev/null || echo "N/A")
+    local latency
+    latency=$(echo "scale=2; $elapsed_ms / $tokens" | bc 2>/dev/null || echo "N/A")
+
+    local steps_found=0
+    local steps_total=0
+    local remaining_text="$text"
+
+    IFS=',' read -ra expected_steps <<< "$expected_sequence"
+    steps_total=${#expected_steps[@]}
+
+    for tool_name in "${expected_steps[@]}"; do
+      if printf '%s' "$remaining_text" | grep -qi "$tool_name"; then
+        steps_found=$((steps_found + 1))
+        remaining_text=$(printf '%s' "$remaining_text" | sed "s/.*${tool_name}//i" || true)
+      fi
+    done
+
+    local step_coverage
+    step_coverage=$(echo "scale=2; $steps_found / $steps_total" | bc 2>/dev/null || echo "0.00")
+    local accuracy=0
+    [ "$steps_found" -eq "$steps_total" ] && accuracy=1
+
+    log_result "{\"test\": \"planning\", \"scenario_id\": ${s_id}, \"model\": \"${model}\", \"elapsed_ms\": ${elapsed_ms}, \"tokens_generated\": ${tokens}, \"throughput_tps\": ${throughput}, \"latency_ms_per_token\": ${latency}, \"step_coverage\": ${step_coverage}, \"accuracy\": ${accuracy}}"
+
+    log "  S${s_id}: ${elapsed_ms}ms, steps=${steps_found}/${steps_total}, coverage=${step_coverage}, acc=${accuracy}"
+  done
+}
+
+# ============================================================================
+# Needle in a Haystack Test (opt-in via --niah)
+# ============================================================================
+
+test_llm_niah() {
+  local model=$1
+  local endpoint="${MODEL_ENDPOINTS[$model]}"
+  local context_lengths_str=$2
+  local model_max_ctx=${MODEL_CONTEXT_LENGTHS[$model]:-128000}
+
+  local needle="The secret conference code is ZEPHYR-7749."
+  local question="What is the secret conference code mentioned in the document? Answer with just the code."
+
+  log "Running: Needle in a Haystack Test (LLM)"
+
+  IFS=',' read -ra ctx_lengths <<< "$context_lengths_str"
+
+  for ctx_tokens in "${ctx_lengths[@]}"; do
+    ctx_tokens="${ctx_tokens// /}"
+
+    if [ "$ctx_tokens" -gt "$model_max_ctx" ]; then
+      log "  Skipping ${ctx_tokens} tokens (exceeds model limit ${model_max_ctx})"
+      continue
+    fi
+
+    for depth_pct in 25 50 75; do
+      local prompt
+      prompt=$(python3 << PYEOF
+target_chars = ${ctx_tokens} * 4
+depth_pct = ${depth_pct}
+needle = "The secret conference code is ZEPHYR-7749."
+question = "${question}"
+base = "The history of science is filled with remarkable discoveries. Scientists have long studied the natural world to understand its fundamental principles. Observations and experiments form the foundation of scientific inquiry. Each generation builds upon the work of the previous one. Researchers from many disciplines contribute to this shared endeavor, working across borders and collaborating on problems of great complexity. "
+haystack = (base * (target_chars // len(base) + 2))[:target_chars]
+insert_pos = len(haystack) * depth_pct // 100
+doc = haystack[:insert_pos] + " " + needle + " " + haystack[insert_pos:]
+import sys
+sys.stdout.write(doc + "\n\n" + question)
+PYEOF
+)
+
+      local payload
+      payload=$(jq -n \
+        --arg prompt "$prompt" \
+        --argjson max_tokens 100 \
+        --argjson temperature 0.0 \
+        '{prompt: $prompt, max_tokens: $max_tokens, temperature: $temperature}')
+
+      local start_time
+      start_time=$(get_timestamp_ms)
+
+      local response
+      response=$(curl -s -X POST "${endpoint}/completions" \
+        -H "Content-Type: application/json" \
+        --max-time $((TIMEOUT_SECONDS * 2)) \
+        -d "$payload")
+
+      local end_time
+      end_time=$(get_timestamp_ms)
+      local elapsed_ms=$((end_time - start_time))
+
+      local text
+      text=$(echo "$response" | jq -r '.choices[0].text // .choices[0].message.content // ""')
+      local tokens
+      tokens=$(echo "$response" | jq '.usage.completion_tokens // 0')
+      local throughput
+      throughput=$(echo "scale=2; ($tokens * 1000) / $elapsed_ms" | bc 2>/dev/null || echo "N/A")
+      local latency
+      latency=$(echo "scale=2; $elapsed_ms / $tokens" | bc 2>/dev/null || echo "N/A")
+
+      local accuracy=0
+      if echo "$text" | grep -q "ZEPHYR-7749"; then
+        accuracy=1
+      fi
+
+      log_result "{\"test\": \"niah\", \"model\": \"${model}\", \"haystack_tokens\": ${ctx_tokens}, \"needle_depth_pct\": ${depth_pct}, \"elapsed_ms\": ${elapsed_ms}, \"tokens_generated\": ${tokens}, \"throughput_tps\": ${throughput}, \"latency_ms_per_token\": ${latency}, \"accuracy\": ${accuracy}}"
+
+      log "  NIAH ${ctx_tokens}tok depth=${depth_pct}%: ${elapsed_ms}ms, accuracy=${accuracy}"
+    done
+  done
+}
+
+# ============================================================================
+# Report Generation
+# ============================================================================
+
+generate_report() {
+  local model=$1
+
+  log "Generating report..."
+
+  cat > "${BENCHMARK_DIR}/REPORT.md" << EOF
+# Benchmark Report
+
+## Metadata
+- Timestamp: ${TIMESTAMP}
+- Model: ${MODEL_NAMES[$model]} (${MODEL_MEMORY_GB[$model]:-?}GB)
+- Endpoint: ${MODEL_ENDPOINTS[$model]}
+- Warmup Runs: ${WARMUP_RUNS}
+- Benchmark Runs: ${BENCH_RUNS}
+- Tests: core + pareto=${RUN_PARETO}, tool_calling=${RUN_TOOL_CALLING}, instruction_following=${RUN_INSTRUCTION_FOLLOWING}, planning=${RUN_PLANNING}, niah=${RUN_NIAH}
+
+## Tests Run
+
+### Core (always on)
+- **basic_prompt**: Throughput and latency baseline; captures vLLM KV-cache usage
+- **reasoning**: 5 arithmetic problems; accuracy = fraction correct
+- **code_generation**: 3 tasks executed in Python; accuracy = fraction with correct output
+- **summarization**: Throughput only (subjective quality)
+- **long_context**: 3 retrieval questions over a shared passage
+
+### Pareto Workload Profile
+- **pareto**: Throughput at 4 ISL/OSL operating points: short, balanced, prefill_heavy, decode_heavy
+
+### Agent Suite
+- **tool_calling**: 6 scenarios, 3 OpenClaw-style tools; grades tool selection + param extraction
+- **instruction_following**: 7 format-constraint tests (JSON, bullets, word limits, etc.)
+- **planning**: 3 multi-step scenarios; grades ordered step coverage
+
+### Key Metrics
+- **throughput_tps**: Tokens/second — higher is better
+- **latency_ms_per_token**: ms/token — lower is better
+- **accuracy**: Fraction of scenarios answered correctly
+- **Efficiency**: tok/s per GB of model memory (computed by analyze --summary)
+- **vllm_cache_usage_pct**: KV-cache utilisation from vLLM Prometheus metrics
+
+## Raw Results
+
+\`\`\`jsonl
+EOF
+
+  cat "${BENCHMARK_DIR}/results.jsonl" >> "${BENCHMARK_DIR}/REPORT.md"
+
+  cat >> "${BENCHMARK_DIR}/REPORT.md" << 'EOF'
+```
+
+---
+
+Generated by model-benchmarking framework
+EOF
+
+  log "  Report generated: ${BENCHMARK_DIR}/REPORT.md"
+}
+
+# ============================================================================
+# Main Benchmark Runner
+# ============================================================================
+
+run_benchmark() {
+  local model=$1
+
+  log "Starting benchmark for model: ${model} (${MODEL_MEMORY_GB[$model]:-?}GB)"
+
+  if ! check_model_health "$model"; then
+    log "ERROR: Cannot proceed without healthy model"
+    return 1
+  fi
+
+  log "  Model health check passed"
+
+  # Capture idle memory baseline before any requests
+  log "Capturing idle memory baseline..."
+  local idle_cache_pct
+  idle_cache_pct=$(query_vllm_metrics "$model")
+  log_result "{\"test\": \"memory_baseline\", \"model\": \"${model}\", \"vllm_cache_usage_pct\": ${idle_cache_pct}, \"model_memory_gb\": ${MODEL_MEMORY_GB[$model]:-null}}"
+  log "  Idle KV cache: ${idle_cache_pct}"
+
+  # Warmup runs (basic prompt only, suppressed from results)
+  log "Running warmup (${WARMUP_RUNS} runs)..."
+  for i in $(seq 1 $WARMUP_RUNS); do
+    log "  Warmup run $i/${WARMUP_RUNS}"
+    test_llm_basic_prompt "$model" > /dev/null 2>&1 || true
+    sleep 1
+  done
+
+  # Benchmark runs
+  log "Running benchmark tests (${BENCH_RUNS} runs)..."
+  for run in $(seq 1 $BENCH_RUNS); do
+    log ""
+    log "=== Benchmark Run ${run}/${BENCH_RUNS} ==="
+
+    # Core suite
+    test_llm_basic_prompt "$model"
+    sleep 2
+
+    test_llm_reasoning "$model"
+    sleep 2
+
+    test_llm_code_generation "$model"
+    sleep 2
+
+    test_llm_summarization "$model"
+    sleep 2
+
+    test_llm_long_context "$model"
+    sleep 2
+
+    # Pareto workload profile
+    if [ "$RUN_PARETO" = "true" ]; then
+      test_llm_pareto "$model"
+      sleep 2
+    fi
+
+    # Agent suite
+    if [ "$RUN_TOOL_CALLING" = "true" ]; then
+      test_llm_tool_calling "$model"
+      sleep 2
+    fi
+
+    if [ "$RUN_INSTRUCTION_FOLLOWING" = "true" ]; then
+      test_llm_instruction_following "$model"
+      sleep 2
+    fi
+
+    if [ "$RUN_PLANNING" = "true" ]; then
+      test_llm_planning "$model"
+      sleep 2
+    fi
+
+    # NIAH (opt-in, slow)
+    if [ "$RUN_NIAH" = "true" ]; then
+      test_llm_niah "$model" "$CONTEXT_LENGTHS"
+      sleep 2
+    fi
+  done
+
+  log ""
+  log "  All tests completed"
+
+  generate_report "$model"
+}
+
+# ============================================================================
+# CLI & Help
+# ============================================================================
+
+show_help() {
+  cat << 'EOF'
+Model Benchmarking Framework — DGX Spark / vLLM
+
+Usage: ./benchmark [--model MODEL] [OPTIONS]
+
+By default, every test runs except NIAH. Use --no-* flags to trim the run,
+or --niah to add the long-context retrieval suite.
+
+Core options:
+  --model <name>           Model to test: nano, qwen, super, gpt-oss (default: nano)
+  --output-dir <dir>       Results directory (default: ./results)
+  --warmup <n>             Warmup runs before recording (default: 2)
+  --runs <n>               Benchmark runs to average (default: 3)
+  --timeout <s>            Per-request timeout in seconds (default: 120)
+  --help                   Show this help
+
+Opt-out flags (tests are ON by default):
+  --no-pareto              Skip workload profile test
+  --no-agent-suite         Skip tool_calling + instruction_following + planning
+  --no-tool-calling        Skip tool calling test only
+  --no-instruction-following  Skip instruction following test only
+  --no-planning            Skip planning test only
+
+Opt-in flags (tests are OFF by default):
+  --niah                   Add Needle in a Haystack retrieval test (slow)
+  --context-lengths <csv>  NIAH haystack sizes in tokens (default: 2048,8192,32768)
+
+Examples:
+  # Standard run — all tests, compare models:
+  ./benchmark --model nano
+  ./benchmark --model qwen
+
+  # Quick run — core + pareto only, skip agent suite:
+  ./benchmark --model nano --no-agent-suite
+
+  # Full run — everything including NIAH:
+  ./benchmark --model nano --niah
+
+  # Minimal run — core tests only, 1 run:
+  ./benchmark --model nano --no-agent-suite --no-pareto --runs 1
+
+EOF
+}
+
+# ============================================================================
+# Entry Point
+# ============================================================================
+
+main() {
+  local model="nano"
+
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      --model)
+        model="$2"
+        shift 2
+        ;;
+      --output-dir)
+        RESULTS_DIR="$2"
+        shift 2
+        ;;
+      --warmup)
+        WARMUP_RUNS="$2"
+        shift 2
+        ;;
+      --runs)
+        BENCH_RUNS="$2"
+        shift 2
+        ;;
+      --timeout)
+        TIMEOUT_SECONDS="$2"
+        shift 2
+        ;;
+      # Opt-in (off by default)
+      --niah)
+        RUN_NIAH=true
+        shift
+        ;;
+      --context-lengths)
+        CONTEXT_LENGTHS="$2"
+        shift 2
+        ;;
+      # Opt-out (on by default) — individual
+      --no-pareto)
+        RUN_PARETO=false
+        shift
+        ;;
+      --no-tool-calling)
+        RUN_TOOL_CALLING=false
+        shift
+        ;;
+      --no-instruction-following)
+        RUN_INSTRUCTION_FOLLOWING=false
+        shift
+        ;;
+      --no-planning)
+        RUN_PLANNING=false
+        shift
+        ;;
+      # Convenience bundles
+      --no-agent-suite)
+        RUN_TOOL_CALLING=false
+        RUN_INSTRUCTION_FOLLOWING=false
+        RUN_PLANNING=false
+        shift
+        ;;
+      --agent-suite)
+        RUN_TOOL_CALLING=true
+        RUN_INSTRUCTION_FOLLOWING=true
+        RUN_PLANNING=true
+        shift
+        ;;
+      --help)
+        show_help
+        exit 0
+        ;;
+      *)
+        echo "Unknown option: $1"
+        show_help
+        exit 1
+        ;;
+    esac
+  done
+
+  init_dirs
+  run_benchmark "$model"
+}
+
+main "$@"

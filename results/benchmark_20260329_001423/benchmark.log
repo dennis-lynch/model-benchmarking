@@ -1,0 +1,238 @@
+[00:14:23] Benchmark ID: benchmark_20260329_001423
+[00:14:23] Results directory: /home/dlynch/repos/model-benchmarking/results/benchmark_20260329_001423
+[00:14:23] Starting benchmark for model: nano (15GB)
+[00:14:23]   Model health check passed
+[00:14:23] Capturing idle memory baseline...
+[00:14:23]   Idle KV cache: null
+[00:14:23] Running warmup (2 runs)...
+[00:14:23]   Warmup run 1/2
+[00:14:23] Running: Basic Prompt Test (LLM)
+[00:14:41]   Basic Prompt: 17562ms, 186 tokens, 10.59 tok/s, cache=null
+[00:14:42]   Warmup run 2/2
+[00:14:42] Running: Basic Prompt Test (LLM)
+[00:14:45]   Basic Prompt: 3544ms, 186 tokens, 52.48 tok/s, cache=null
+[00:14:46] Running benchmark tests (5 runs)...
+[00:14:46] 
+[00:14:46] === Benchmark Run 1/5 ===
+[00:14:46] Running: Basic Prompt Test (LLM)
+[00:14:50]   Basic Prompt: 3426ms, 180 tokens, 52.53 tok/s, cache=null
+[00:14:52] Running: Reasoning Test (LLM)
+[00:14:55]   Q1: 3717ms, 193 tokens, accuracy=0 (expected 240)
+[00:15:00]   Q2: 4146ms, 217 tokens, accuracy=1 (expected 40)
+[00:15:02]   Q3: 2046ms, 106 tokens, accuracy=1 (expected 14)
+[00:15:03]   Q4: 1479ms, 76 tokens, accuracy=1 (expected 60)
+[00:15:09]   Q5: 6092ms, 321 tokens, accuracy=1 (expected 28)
+[00:15:11] Running: Code Generation Test (LLM)
+[00:15:14]   Q1: 2358ms, 122 tokens, syntax=1, passes_tests=0
+[00:15:16]   Q2: 2259ms, 117 tokens, syntax=1, passes_tests=0
+[00:15:18]   Q3: 1872ms, 96 tokens, syntax=1, passes_tests=0
+[00:15:20] Running: Summarization Test (LLM)
+[00:15:22]   Summarization: 2360ms, 120 tokens
+[00:15:24] Running: Long Context Test (LLM)
+[00:15:26]   Q1: 2063ms, 100 tokens, accuracy=1
+[00:15:28]   Q2: 1972ms, 100 tokens, accuracy=1
+[00:15:30]   Q3: 1973ms, 100 tokens, accuracy=1
+[00:15:32] Running: Pareto Workload Profile (LLM)
+[00:15:35]   short (ISL~128/OSL=128): 2241ms, 115 out, 51.31 tok/s
+[00:15:44]   balanced (ISL~512/OSL=512): 9762ms, 512 out, 52.44 tok/s
+[00:15:45]   prefill_heavy (ISL~2048/OSL=128): 899ms, 37 out, 41.15 tok/s
+[00:16:05]   decode_heavy (ISL~128/OSL=1024): 19432ms, 1024 out, 52.69 tok/s
+[00:16:07] Running: Tool Calling Test (LLM)
+[00:16:10]   S1: 2635ms, tool=send_message, correct=1, params=1, acc=1
+[00:16:13]   S2: 3246ms, tool=search_knowledge, correct=1, params=1, acc=1
+[00:16:17]   S3: 3893ms, tool=create_reminder, correct=1, params=1, acc=1
+[00:16:20]   S4: 3497ms, tool=none, correct=1, params=1, acc=1
+[00:16:30]   S5: 9593ms, tool=none, correct=0, params=0, acc=0
+[00:16:36]   S6: 5885ms, tool=none, correct=0, params=0, acc=0
+[00:16:38] Running: Instruction Following Test (LLM)
+[00:16:40]   S1: 2082ms, 107 tokens, accuracy=0
+[00:16:43]   S2: 2735ms, 143 tokens, accuracy=0
+[00:16:46]   S3: 3381ms, 177 tokens, accuracy=1
+[00:16:50]   S4: 3500ms, 183 tokens, accuracy=0
+[00:16:50]   S5: 858ms, 43 tokens, accuracy=1
+[00:16:54]   S6: 3824ms, 200 tokens, accuracy=0
+[00:16:58]   S7: 3832ms, 200 tokens, accuracy=0
+[00:17:00] Running: Planning Test (LLM)
+[00:17:08]   S1: 7668ms, steps=0/2, coverage=0, acc=0
+[00:17:16]   S2: 7667ms, steps=0/2, coverage=0, acc=0
+[00:17:23]   S3: 7671ms, steps=0/3, coverage=0, acc=0
+[00:17:25] 
+[00:17:25] === Benchmark Run 2/5 ===
+[00:17:25] Running: Basic Prompt Test (LLM)
+[00:17:29]   Basic Prompt: 3467ms, 181 tokens, 52.20 tok/s, cache=null
+[00:17:31] Running: Reasoning Test (LLM)
+[00:17:37]   Q1: 6437ms, 336 tokens, accuracy=0 (expected 240)
+[00:17:40]   Q2: 3212ms, 167 tokens, accuracy=1 (expected 40)
+[00:17:42]   Q3: 2029ms, 104 tokens, accuracy=1 (expected 14)
+[00:17:49]   Q4: 6840ms, 358 tokens, accuracy=1 (expected 60)
+[00:17:56]   Q5: 6171ms, 323 tokens, accuracy=1 (expected 28)
+[00:17:58] Running: Code Generation Test (LLM)
+[00:18:00]   Q1: 2174ms, 112 tokens, syntax=1, passes_tests=0
+[00:18:01]   Q2: 1458ms, 74 tokens, syntax=1, passes_tests=0
+[00:18:03]   Q3: 1828ms, 93 tokens, syntax=1, passes_tests=0
+[00:18:05] Running: Summarization Test (LLM)
+[00:18:08]   Summarization: 2389ms, 121 tokens
+[00:18:10] Running: Long Context Test (LLM)
+[00:18:12]   Q1: 1985ms, 100 tokens, accuracy=1
+[00:18:14]   Q2: 1984ms, 100 tokens, accuracy=1
+[00:18:16]   Q3: 1983ms, 100 tokens, accuracy=1
+[00:18:18] Running: Pareto Workload Profile (LLM)
+[00:18:20]   short (ISL~128/OSL=128): 2420ms, 123 out, 50.82 tok/s
+[00:18:25]   balanced (ISL~512/OSL=512): 4653ms, 240 out, 51.57 tok/s
+[00:18:27]   prefill_heavy (ISL~2048/OSL=128): 2618ms, 128 out, 48.89 tok/s
+[00:18:47]   decode_heavy (ISL~128/OSL=1024): 19508ms, 1024 out, 52.49 tok/s
+[00:18:49] Running: Tool Calling Test (LLM)
+[00:18:52]   S1: 3046ms, tool=send_message, correct=1, params=1, acc=1
+[00:18:55]   S2: 3491ms, tool=search_knowledge, correct=1, params=1, acc=1
+[00:18:59]   S3: 3674ms, tool=create_reminder, correct=1, params=1, acc=1
+[00:19:04]   S4: 4926ms, tool=none, correct=1, params=1, acc=1
+[00:19:14]   S5: 9638ms, tool=none, correct=0, params=0, acc=0
+[00:19:19]   S6: 5389ms, tool=none, correct=0, params=0, acc=0
+[00:19:21] Running: Instruction Following Test (LLM)
+[00:19:23]   S1: 2092ms, 107 tokens, accuracy=0
+[00:19:25]   S2: 1936ms, 100 tokens, accuracy=0
+[00:19:29]   S3: 3841ms, 200 tokens, accuracy=0
+[00:19:32]   S4: 3084ms, 160 tokens, accuracy=0
+[00:19:33]   S5: 1146ms, 58 tokens, accuracy=1
+[00:19:37]   S6: 3835ms, 200 tokens, accuracy=0
+[00:19:41]   S7: 3835ms, 200 tokens, accuracy=0
+[00:19:43] Running: Planning Test (LLM)
+[00:19:51]   S1: 7675ms, steps=0/2, coverage=0, acc=0
+[00:19:59]   S2: 7688ms, steps=0/2, coverage=0, acc=0
+[00:20:06]   S3: 7683ms, steps=0/3, coverage=0, acc=0
+[00:20:08] 
+[00:20:08] === Benchmark Run 3/5 ===
+[00:20:08] Running: Basic Prompt Test (LLM)
+[00:20:15]   Basic Prompt: 6280ms, 329 tokens, 52.38 tok/s, cache=null
+[00:20:17] Running: Reasoning Test (LLM)
+[00:20:23]   Q1: 6681ms, 349 tokens, accuracy=0 (expected 240)
+[00:20:28]   Q2: 4204ms, 219 tokens, accuracy=1 (expected 40)
+[00:20:30]   Q3: 2008ms, 103 tokens, accuracy=1 (expected 14)
+[00:20:31]   Q4: 1271ms, 64 tokens, accuracy=1 (expected 60)
+[00:20:37]   Q5: 6163ms, 322 tokens, accuracy=1 (expected 28)
+[00:20:39] Running: Code Generation Test (LLM)
+[00:20:41]   Q1: 2321ms, 119 tokens, syntax=1, passes_tests=0
+[00:20:43]   Q2: 1457ms, 74 tokens, syntax=1, passes_tests=0
+[00:20:45]   Q3: 2367ms, 121 tokens, syntax=1, passes_tests=0
+[00:20:47] Running: Summarization Test (LLM)
+[00:20:50]   Summarization: 2594ms, 132 tokens
+[00:20:52] Running: Long Context Test (LLM)
+[00:20:54]   Q1: 1984ms, 100 tokens, accuracy=1
+[00:20:56]   Q2: 1983ms, 100 tokens, accuracy=1
+[00:20:58]   Q3: 1983ms, 100 tokens, accuracy=1
+[00:21:00] Running: Pareto Workload Profile (LLM)
+[00:21:02]   short (ISL~128/OSL=128): 2373ms, 121 out, 50.99 tok/s
+[00:21:11]   balanced (ISL~512/OSL=512): 8955ms, 466 out, 52.03 tok/s
+[00:21:14]   prefill_heavy (ISL~2048/OSL=128): 2627ms, 128 out, 48.72 tok/s
+[00:21:34]   decode_heavy (ISL~128/OSL=1024): 19536ms, 1024 out, 52.41 tok/s
+[00:21:36] Running: Tool Calling Test (LLM)
+[00:21:39]   S1: 3371ms, tool=send_message, correct=1, params=1, acc=1
+[00:21:46]   S2: 6801ms, tool=search_knowledge, correct=1, params=1, acc=1
+[00:21:51]   S3: 4642ms, tool=create_reminder, correct=1, params=1, acc=1
+[00:21:58]   S4: 7451ms, tool=none, correct=1, params=1, acc=1
+[00:22:08]   S5: 9675ms, tool=none, correct=0, params=0, acc=0
+[00:22:14]   S6: 6166ms, tool=none, correct=0, params=0, acc=0
+[00:22:16] Running: Instruction Following Test (LLM)
+[00:22:18]   S1: 2094ms, 107 tokens, accuracy=0
+[00:22:20]   S2: 2188ms, 113 tokens, accuracy=0
+[00:22:23]   S3: 2498ms, 129 tokens, accuracy=1
+[00:22:25]   S4: 2710ms, 140 tokens, accuracy=1
+[00:22:26]   S5: 867ms, 43 tokens, accuracy=1
+[00:22:30]   S6: 3847ms, 200 tokens, accuracy=0
+[00:22:34]   S7: 3848ms, 200 tokens, accuracy=0
+[00:22:36] Running: Planning Test (LLM)
+[00:22:44]   S1: 7736ms, steps=0/2, coverage=0, acc=0
+[00:22:52]   S2: 7706ms, steps=0/2, coverage=0, acc=0
+[00:22:59]   S3: 7716ms, steps=0/3, coverage=0, acc=0
+[00:23:01] 
+[00:23:01] === Benchmark Run 4/5 ===
+[00:23:01] Running: Basic Prompt Test (LLM)
+[00:23:07]   Basic Prompt: 5531ms, 289 tokens, 52.25 tok/s, cache=null
+[00:23:09] Running: Reasoning Test (LLM)
+[00:23:16]   Q1: 7066ms, 368 tokens, accuracy=0 (expected 240)
+[00:23:20]   Q2: 4222ms, 219 tokens, accuracy=1 (expected 40)
+[00:23:41]   Q3: 21184ms, 406 tokens, accuracy=1 (expected 14)
+[00:23:43]   Q4: 1496ms, 76 tokens, accuracy=1 (expected 60)
+[00:23:44]   Q5: 738ms, 36 tokens, accuracy=1 (expected 28)
+[00:23:46] Running: Code Generation Test (LLM)
+[00:23:48]   Q1: 2381ms, 122 tokens, syntax=1, passes_tests=0
+[00:23:50]   Q2: 1507ms, 76 tokens, syntax=1, passes_tests=0
+[00:23:52]   Q3: 2050ms, 104 tokens, syntax=1, passes_tests=0
+[00:23:54] Running: Summarization Test (LLM)
+[00:23:56]   Summarization: 2295ms, 116 tokens
+[00:23:58] Running: Long Context Test (LLM)
+[00:24:00]   Q1: 1989ms, 100 tokens, accuracy=1
+[00:24:02]   Q2: 1991ms, 100 tokens, accuracy=1
+[00:24:04]   Q3: 1991ms, 100 tokens, accuracy=1
+[00:24:06] Running: Pareto Workload Profile (LLM)
+[00:24:09]   short (ISL~128/OSL=128): 2504ms, 128 out, 51.11 tok/s
+[00:24:19]   balanced (ISL~512/OSL=512): 9846ms, 512 out, 52.00 tok/s
+[00:24:27]   prefill_heavy (ISL~2048/OSL=128): 8214ms, 128 out, 15.58 tok/s
+[00:24:53]   decode_heavy (ISL~128/OSL=1024): 25704ms, 1024 out, 39.83 tok/s
+[00:24:55] Running: Tool Calling Test (LLM)
+[00:25:03]   S1: 8111ms, tool=send_message, correct=1, params=1, acc=1
+[00:25:06]   S2: 3497ms, tool=search_knowledge, correct=1, params=1, acc=1
+[00:25:12]   S3: 6068ms, tool=create_reminder, correct=1, params=1, acc=1
+[00:25:16]   S4: 4098ms, tool=none, correct=1, params=1, acc=1
+[00:25:26]   S5: 9742ms, tool=search_knowledge, correct=1, params=1, acc=1
+[00:25:38]   S6: 11813ms, tool=none, correct=0, params=0, acc=0
+[00:25:40] Running: Instruction Following Test (LLM)
+[00:25:43]   S1: 2476ms, 107 tokens, accuracy=0
+[00:25:45]   S2: 2426ms, 106 tokens, accuracy=0
+[00:25:50]   S3: 4510ms, 200 tokens, accuracy=1
+[00:25:54]   S4: 3934ms, 174 tokens, accuracy=0
+[00:25:55]   S5: 1548ms, 66 tokens, accuracy=1
+[00:26:00]   S6: 4512ms, 200 tokens, accuracy=0
+[00:26:04]   S7: 4493ms, 200 tokens, accuracy=0
+[00:26:06] Running: Planning Test (LLM)
+[00:26:15]   S1: 8942ms, steps=0/2, coverage=0, acc=0
+[00:26:24]   S2: 8974ms, steps=0/2, coverage=0, acc=0
+[00:26:33]   S3: 9013ms, steps=0/3, coverage=0, acc=0
+[00:26:35] 
+[00:26:35] === Benchmark Run 5/5 ===
+[00:26:35] Running: Basic Prompt Test (LLM)
+[00:26:41]   Basic Prompt: 6117ms, 272 tokens, 44.46 tok/s, cache=null
+[00:26:43] Running: Reasoning Test (LLM)
+[00:26:47]   Q1: 3586ms, 157 tokens, accuracy=0 (expected 240)
+[00:26:52]   Q2: 4931ms, 219 tokens, accuracy=1 (expected 40)
+[00:26:56]   Q3: 4187ms, 185 tokens, accuracy=1 (expected 14)
+[00:27:02]   Q4: 5654ms, 251 tokens, accuracy=1 (expected 60)
+[00:27:03]   Q5: 870ms, 36 tokens, accuracy=1 (expected 28)
+[00:27:05] Running: Code Generation Test (LLM)
+[00:27:07]   Q1: 2577ms, 112 tokens, syntax=1, passes_tests=0
+[00:27:09]   Q2: 1724ms, 74 tokens, syntax=1, passes_tests=0
+[00:27:11]   Q3: 2200ms, 95 tokens, syntax=1, passes_tests=0
+[00:27:13] Running: Summarization Test (LLM)
+[00:27:16]   Summarization: 2761ms, 119 tokens
+[00:27:18] Running: Long Context Test (LLM)
+[00:27:21]   Q1: 2354ms, 100 tokens, accuracy=1
+[00:27:23]   Q2: 2336ms, 100 tokens, accuracy=1
+[00:27:25]   Q3: 2337ms, 100 tokens, accuracy=1
+[00:27:27] Running: Pareto Workload Profile (LLM)
+[00:27:30]   short (ISL~128/OSL=128): 2438ms, 105 out, 43.06 tok/s
+[00:27:40]   balanced (ISL~512/OSL=512): 10721ms, 478 out, 44.58 tok/s
+[00:27:42]   prefill_heavy (ISL~2048/OSL=128): 1042ms, 37 out, 35.50 tok/s
+[00:28:04]   decode_heavy (ISL~128/OSL=1024): 22885ms, 1024 out, 44.74 tok/s
+[00:28:06] Running: Tool Calling Test (LLM)
+[00:28:11]   S1: 4213ms, tool=send_message, correct=1, params=1, acc=1
+[00:28:14]   S2: 3459ms, tool=search_knowledge, correct=1, params=1, acc=1
+[00:28:19]   S3: 4975ms, tool=create_reminder, correct=1, params=1, acc=1
+[00:28:25]   S4: 5944ms, tool=none, correct=1, params=1, acc=1
+[00:28:44]   S5: 18583ms, tool=none, correct=0, params=0, acc=0
+[00:28:54]   S6: 9930ms, tool=none, correct=0, params=0, acc=0
+[00:28:56] Running: Instruction Following Test (LLM)
+[00:28:58]   S1: 1982ms, 85 tokens, accuracy=0
+[00:29:02]   S2: 4493ms, 200 tokens, accuracy=0
+[00:29:07]   S3: 4505ms, 200 tokens, accuracy=0
+[00:29:10]   S4: 3353ms, 147 tokens, accuracy=0
+[00:29:11]   S5: 1040ms, 43 tokens, accuracy=1
+[00:29:16]   S6: 4510ms, 200 tokens, accuracy=0
+[00:29:20]   S7: 4523ms, 200 tokens, accuracy=0
+[00:29:22] Running: Planning Test (LLM)
+[00:29:31]   S1: 8994ms, steps=0/2, coverage=0, acc=0
+[00:29:40]   S2: 9030ms, steps=0/2, coverage=0, acc=0
+[00:29:49]   S3: 9034ms, steps=0/3, coverage=0, acc=0
+[00:29:51] 
+[00:29:51]   All tests completed
+[00:29:51] Generating report...
+[00:29:52]   Report generated: /home/dlynch/repos/model-benchmarking/results/benchmark_20260329_001423/REPORT.md

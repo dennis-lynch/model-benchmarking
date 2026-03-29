@@ -1,0 +1,194 @@
+#!/usr/bin/env bash
+# VLM Launcher for DGX Spark
+# Quick setup for SmolVLM and Qwen Vision models
+# Usage: ./vlm-launch [smolvlm-256m|smolvlm-2.2b|qwen2.5-vl-7b|qwen3-vl-32b]
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+MODEL="${1:-qwen2.5-vl-7b}"
+PORT="${2:-8300}"
+GPU_MEM_UTIL="${3:-0.45}"
+
+# ============================================================================
+# Model Definitions
+# ============================================================================
+
+declare -A MODEL_INFO=(
+  [smolvlm-256m]="HuggingFaceTB/SmolVLM-256M-Instruct"
+  [smolvlm-512m]="HuggingFaceTB/SmolVLM-512M-Instruct"
+  [smolvlm-2.2b]="HuggingFaceTB/SmolVLM-2.2B-Instruct"
+  [qwen2.5-vl-7b]="nvidia/Qwen2.5-VL-7B-Instruct-NVFP4"
+  [qwen3-vl-32b]="Ex0bit/Qwen3-VLTO-32B-Instruct-NVFP4"
+)
+
+declare -A MODEL_VRAM=(
+  [smolvlm-256m]="0.5 GB"
+  [smolvlm-512m]="1.5 GB"
+  [smolvlm-2.2b]="3 GB"
+  [qwen2.5-vl-7b]="7 GB"
+  [qwen3-vl-32b]="22 GB"
+)
+
+declare -A MODEL_THROUGHPUT=(
+  [smolvlm-256m]="16+ ex/s (A100)"
+  [smolvlm-512m]="10 ex/s"
+  [smolvlm-2.2b]="3-5 ex/s"
+  [qwen2.5-vl-7b]="10-15 tok/s"
+  [qwen3-vl-32b]="4-8 tok/s"
+)
+
+# ============================================================================
+# Functions
+# ============================================================================
+
+log() {
+  echo "[$(date '+%H:%M:%S')] $*"
+}
+
+show_help() {
+  cat << 'EOF'
+VLM Launcher for DGX Spark
+
+Usage: ./vlm-launch [MODEL] [PORT] [GPU_MEM_UTIL]
+
+Models:
+  smolvlm-256m       Ultra-lightweight, <1 GB VRAM
+  smolvlm-512m       Lightweight, 1.5 GB VRAM
+  smolvlm-2.2b       Balanced (recommended), 3 GB VRAM
+  qwen2.5-vl-7b      Strong OCR (NVFP4), 7 GB VRAM (default)
+  qwen3-vl-32b       Expert quality (NVFP4), 22 GB VRAM
+
+Options:
+  PORT               vLLM server port (default: 8300)
+  GPU_MEM_UTIL       GPU memory utilization (default: 0.45)
+
+Examples:
+  ./vlm-launch                        # Launch Qwen2.5-VL-7B on port 8300
+  ./vlm-launch smolvlm-2.2b           # Launch SmolVLM-2.2B on port 8300
+  ./vlm-launch qwen3-vl-32b 8400 0.6  # Launch Qwen3-VL-32B on port 8400
+
+EOF
+}
+
+check_model() {
+  if [ -z "${MODEL_INFO[$MODEL]:-}" ]; then
+    log "❌ Unknown model: $MODEL"
+    echo "Available models:"
+    for m in "${!MODEL_INFO[@]}"; do
+      echo "  - $m (${MODEL_VRAM[$m]})"
+    done
+    exit 1
+  fi
+}
+
+download_model() {
+  local repo="${MODEL_INFO[$MODEL]}"
+  local model_path="$HOME/models/${repo##*/}"
+  
+  if [ -d "$model_path" ]; then
+    log "✓ Model already downloaded: $model_path"
+    echo "$model_path"
+    return
+  fi
+  
+  log "Downloading model: $repo"
+  git clone "https://huggingface.co/$repo" "$model_path"
+  log "✓ Downloaded to: $model_path"
+  echo "$model_path"
+}
+
+launch_vllm() {
+  local model_path=$1
+  local model_name=$(basename "$model_path")
+  
+  log "Launching vLLM server..."
+  log "  Model: $MODEL ($model_name)"
+  log "  Port: $PORT"
+  log "  GPU Memory Util: $GPU_MEM_UTIL"
+  log "  Expected VRAM: ${MODEL_VRAM[$MODEL]}"
+  log "  Expected Throughput: ${MODEL_THROUGHPUT[$MODEL]}"
+  
+  local max_model_len=8192
+  local kv_cache_dtype="fp8"
+  local trust_remote_code=""
+  
+  # SmolVLM doesn't need special flags
+  if [[ "$MODEL" == smolvlm* ]]; then
+    trust_remote_code="--trust-remote-code"
+  fi
+  
+  # Qwen models need NVFP4 setup
+  if [[ "$MODEL" == qwen* ]]; then
+    trust_remote_code="--trust-remote-code"
+  fi
+  
+  docker run \
+    --gpus all \
+    --ipc=host \
+    --name "vlm-${MODEL}" \
+    -v ~/models:/workspace/models \
+    -p "${PORT}:8000" \
+    -e VLLM_NVFP4_GEMM_BACKEND=marlin \
+    vllm/vllm-openai:v0.17.1-cu130 \
+    serve "/workspace/models/${model_name}" \
+    --served-model-name "$MODEL" \
+    --host 0.0.0.0 --port 8000 \
+    --dtype auto \
+    --kv-cache-dtype ${kv_cache_dtype} \
+    --gpu-memory-utilization ${GPU_MEM_UTIL} \
+    --max-model-len ${max_model_len} \
+    ${trust_remote_code}
+}
+
+show_status() {
+  log "✓ VLM server started!"
+  log ""
+  log "Endpoint: http://127.0.0.1:${PORT}/v1"
+  log "Model: $MODEL"
+  log "VRAM: ${MODEL_VRAM[$MODEL]}"
+  log "Throughput: ${MODEL_THROUGHPUT[$MODEL]}"
+  log ""
+  log "Test it with:"
+  log "  curl -X GET http://127.0.0.1:${PORT}/v1/models"
+  log ""
+  log "Run benchmarks:"
+  log "  cd ~/repos/model-benchmarking"
+  log "  ./benchmark --model ${MODEL}"
+}
+
+stop_container() {
+  log "Stopping container..."
+  docker stop "vlm-${MODEL}" 2>/dev/null || log "No running container"
+  docker rm "vlm-${MODEL}" 2>/dev/null || true
+}
+
+# ============================================================================
+# Main
+# ============================================================================
+
+main() {
+  case "${1:-}" in
+    --help|-h)
+      show_help
+      exit 0
+      ;;
+    --stop)
+      stop_container
+      exit 0
+      ;;
+  esac
+  
+  check_model
+  
+  log "=== VLM Launcher for DGX Spark ==="
+  log "Model: $MODEL (${MODEL_VRAM[$MODEL]})"
+  log "Port: $PORT"
+  log ""
+  
+  model_path=$(download_model)
+  stop_container  # Stop any existing instance
+  launch_vllm "$model_path"
+}
+
+main "$@"

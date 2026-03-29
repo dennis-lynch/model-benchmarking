@@ -1,0 +1,52 @@
+[21:13:23] Benchmark ID: benchmark_20260328_211323
+[21:13:23] Results directory: /home/dlynch/repos/model-benchmarking/results/benchmark_20260328_211323
+[21:13:23] Starting benchmark for model: nano
+[21:13:23] ✓ Model health check passed
+[21:13:23] Running warmup (2 runs)...
+[21:13:23]   Warmup run 1/2
+[21:13:23] Running: Basic Prompt Test (LLM)
+[21:13:28] ✓ Basic Prompt: 4740ms, 192 tokens, 40.50 tok/s
+[21:13:29]   Warmup run 2/2
+[21:13:29] Running: Basic Prompt Test (LLM)
+[21:13:35] ✓ Basic Prompt: 6301ms, 339 tokens, 53.80 tok/s
+[21:13:36] Running benchmark tests (3 runs)...
+[21:13:36] 
+[21:13:36] === Benchmark Run 1/3 ===
+[21:13:36] Running: Basic Prompt Test (LLM)
+[21:13:40] ✓ Basic Prompt: 3522ms, 188 tokens, 53.37 tok/s
+[21:13:42] Running: Reasoning Test (LLM)
+[21:13:51] ✓ Reasoning: 9348ms, 500 tokens, accuracy=0
+[21:13:53] Running: Code Generation Test (LLM)
+[21:14:03] ✓ Code Generation: 9324ms, 500 tokens
+[21:14:05] Running: Summarization Test (LLM)
+[21:14:07] ✓ Summarization: 2156ms, 112 tokens
+[21:14:09] Running: Long Context Test (LLM)
+[21:14:11] ✓ Long Context: 1997ms, accuracy=1
+[21:14:13] 
+[21:14:13] === Benchmark Run 2/3 ===
+[21:14:13] Running: Basic Prompt Test (LLM)
+[21:14:18] ✓ Basic Prompt: 4907ms, 264 tokens, 53.80 tok/s
+[21:14:20] Running: Reasoning Test (LLM)
+[21:14:29] ✓ Reasoning: 9326ms, 500 tokens, accuracy=0
+[21:14:31] Running: Code Generation Test (LLM)
+[21:14:41] ✓ Code Generation: 9326ms, 500 tokens
+[21:14:43] Running: Summarization Test (LLM)
+[21:14:45] ✓ Summarization: 2328ms, 121 tokens
+[21:14:47] Running: Long Context Test (LLM)
+[21:14:49] ✓ Long Context: 1935ms, accuracy=1
+[21:14:51] 
+[21:14:51] === Benchmark Run 3/3 ===
+[21:14:51] Running: Basic Prompt Test (LLM)
+[21:14:54] ✓ Basic Prompt: 2984ms, 159 tokens, 53.28 tok/s
+[21:14:56] Running: Reasoning Test (LLM)
+[21:15:03] ✓ Reasoning: 7146ms, 380 tokens, accuracy=0
+[21:15:05] Running: Code Generation Test (LLM)
+[21:15:14] ✓ Code Generation: 9337ms, 500 tokens
+[21:15:16] Running: Summarization Test (LLM)
+[21:15:19] ✓ Summarization: 2867ms, 150 tokens
+[21:15:21] Running: Long Context Test (LLM)
+[21:15:23] ✓ Long Context: 1934ms, accuracy=1
+[21:15:25] 
+[21:15:25] ✓ All tests completed
+[21:15:25] Generating report...
+[21:15:25] ✓ Report generated: /home/dlynch/repos/model-benchmarking/results/benchmark_20260328_211323/REPORT.md

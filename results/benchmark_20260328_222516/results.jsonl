@@ -1,0 +1,17 @@
+{"test": "basic_prompt", "model": "qwen", "elapsed_ms": 31212, "tokens_generated": 46, "prompt_tokens": 11, "throughput_tps": 1.47, "latency_ms_per_token": 678.52, "gpu_mem_used_mb": [N/A]}
+{"test": "basic_prompt", "model": "qwen", "elapsed_ms": 1133, "tokens_generated": 46, "prompt_tokens": 11, "throughput_tps": 40.60, "latency_ms_per_token": 24.63, "gpu_mem_used_mb": [N/A]}
+{"test": "basic_prompt", "model": "qwen", "elapsed_ms": 1131, "tokens_generated": 46, "prompt_tokens": 11, "throughput_tps": 40.67, "latency_ms_per_token": 24.58, "gpu_mem_used_mb": [N/A]}
+{"test": "reasoning", "model": "qwen", "elapsed_ms": 15679, "tokens_generated": 268, "throughput_tps": 17.09, "accuracy": 0}
+{"test": "code_generation", "model": "qwen", "elapsed_ms": 12059, "tokens_generated": 500, "throughput_tps": 41.46, "has_valid_syntax": 1}
+{"test": "summarization", "model": "qwen", "elapsed_ms": 2866, "tokens_generated": 112, "throughput_tps": 39.07}
+{"test": "long_context", "model": "qwen", "elapsed_ms": 2551, "tokens_generated": 100, "accuracy": 1}
+{"test": "basic_prompt", "model": "qwen", "elapsed_ms": 1137, "tokens_generated": 46, "prompt_tokens": 11, "throughput_tps": 40.45, "latency_ms_per_token": 24.71, "gpu_mem_used_mb": [N/A]}
+{"test": "reasoning", "model": "qwen", "elapsed_ms": 6490, "tokens_generated": 268, "throughput_tps": 41.29, "accuracy": 0}
+{"test": "code_generation", "model": "qwen", "elapsed_ms": 12037, "tokens_generated": 500, "throughput_tps": 41.53, "has_valid_syntax": 1}
+{"test": "summarization", "model": "qwen", "elapsed_ms": 2604, "tokens_generated": 96, "throughput_tps": 36.86}
+{"test": "long_context", "model": "qwen", "elapsed_ms": 2481, "tokens_generated": 100, "accuracy": 1}
+{"test": "basic_prompt", "model": "qwen", "elapsed_ms": 1138, "tokens_generated": 46, "prompt_tokens": 11, "throughput_tps": 40.42, "latency_ms_per_token": 24.73, "gpu_mem_used_mb": [N/A]}
+{"test": "reasoning", "model": "qwen", "elapsed_ms": 6485, "tokens_generated": 268, "throughput_tps": 41.32, "accuracy": 0}
+{"test": "code_generation", "model": "qwen", "elapsed_ms": 12041, "tokens_generated": 500, "throughput_tps": 41.52, "has_valid_syntax": 1}
+{"test": "summarization", "model": "qwen", "elapsed_ms": 2464, "tokens_generated": 96, "throughput_tps": 38.96}
+{"test": "long_context", "model": "qwen", "elapsed_ms": 2480, "tokens_generated": 100, "accuracy": 1}

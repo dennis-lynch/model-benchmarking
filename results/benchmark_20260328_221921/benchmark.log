@@ -1,0 +1,5 @@
+[22:19:21] Benchmark ID: benchmark_20260328_221921
+[22:19:21] Results directory: /home/dlynch/repos/model-benchmarking/results/benchmark_20260328_221921
+[22:19:21] Starting benchmark for model: qwen
+[22:19:21] ERROR: Model 'qwen' is not responding at http://127.0.0.1:8100/v1
+[22:19:21] ERROR: Cannot proceed without healthy model
