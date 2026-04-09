@@ -1,0 +1,10 @@
+[09:31:26] Benchmark ID: benchmark_20260408_093126
+[09:31:26] Results directory: /home/dlynch/repos/model-benchmarking/results/benchmark_20260408_093126
+[09:31:26] Starting benchmark for model: nano (15GB)
+[09:31:26]   Model health check passed
+[09:31:26] Model identity: gemma-4-26b-moe
+[09:31:26] Capturing idle memory baseline...
+[09:31:27]   Idle KV cache: null
+[09:31:27] Running warmup (2 runs)...
+[09:31:27]   Warmup run 1/2
+[09:31:27] Running: Basic Prompt Test (LLM)

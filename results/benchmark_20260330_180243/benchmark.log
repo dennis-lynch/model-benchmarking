@@ -1,0 +1,63 @@
+[18:02:43] Benchmark ID: benchmark_20260330_180243
+[18:02:43] Results directory: /home/dlynch/repos/model-benchmarking/results/benchmark_20260330_180243
+[18:02:43] Starting benchmark for model: super (60GB)
+[18:02:43]   Model health check passed
+[18:02:43] Model identity: nemotron-super-nightly
+[18:02:43] Capturing idle memory baseline...
+[18:02:43]   Idle KV cache: null
+[18:02:43] Running warmup (2 runs)...
+[18:02:43]   Warmup run 1/2
+[18:02:43] Running: Basic Prompt Test (LLM)
+[18:02:44]   Basic Prompt: 414ms, 1 tokens, 2.41 tok/s, cache=null
+[18:02:45]   Warmup run 2/2
+[18:02:45] Running: Basic Prompt Test (LLM)
+[18:02:45]   Basic Prompt: 288ms, 1 tokens, 3.47 tok/s, cache=null
+[18:02:46] Running benchmark tests (1 runs)...
+[18:02:46] 
+[18:02:46] === Benchmark Run 1/1 ===
+[18:02:46] Running: Basic Prompt Test (LLM)
+[18:02:46]   Basic Prompt: 292ms, 1 tokens, 3.42 tok/s, cache=null
+[18:02:48] Running: Reasoning Test (LLM)
+[18:03:17]   Q1: 28892ms, 1000 tokens, accuracy=0 (expected 240)
+[18:03:47]   Q2: 29531ms, 1000 tokens, accuracy=1 (expected 40)
+[18:04:16]   Q3: 29511ms, 1000 tokens, accuracy=1 (expected 14)
+[18:04:45]   Q4: 28755ms, 1000 tokens, accuracy=1 (expected 60)
+[18:05:16]   Q5: 30539ms, 1000 tokens, accuracy=1 (expected 28)
+[18:05:18] Running: Code Generation Test (LLM)
+[18:05:46]   Q1: 28540ms, 1000 tokens, syntax=0, passes_tests=0
+[18:06:15]   Q2: 28534ms, 1000 tokens, syntax=0, passes_tests=0
+[18:06:43]   Q3: 28410ms, 1000 tokens, syntax=0, passes_tests=0
+[18:06:45] Running: Summarization Test (LLM)
+[18:06:51]   Summarization: 5685ms, 150 tokens
+[18:06:53] Running: Long Context Test (LLM)
+[18:06:58]   Q1: 4480ms, 100 tokens, accuracy=1
+[18:06:59]   Q2: 1585ms, 34 tokens, accuracy=1
+[18:07:03]   Q3: 3604ms, 100 tokens, accuracy=1
+[18:07:05] Running: Pareto Workload Profile (LLM)
+[18:07:09]   short (ISL~128/OSL=128): 4479ms, 128 out, 28.57 tok/s
+[18:07:24]   balanced (ISL~512/OSL=512): 15069ms, 512 out, 33.97 tok/s
+[18:07:29]   prefill_heavy (ISL~2048/OSL=128): 4557ms, 128 out, 28.08 tok/s
+[18:07:59]   decode_heavy (ISL~128/OSL=1024): 29849ms, 1024 out, 34.30 tok/s
+[18:08:01] Running: Tool Calling Test (LLM)
+[18:08:01]   S1: 6ms, tool=none, correct=0, params=0, acc=0
+[18:08:01]   S2: 8ms, tool=none, correct=0, params=0, acc=0
+[18:08:01]   S3: 6ms, tool=none, correct=0, params=0, acc=0
+[18:08:01]   S4: 6ms, tool=none, correct=1, params=1, acc=1
+[18:08:01]   S5: 7ms, tool=none, correct=0, params=0, acc=0
+[18:08:01]   S6: 6ms, tool=none, correct=0, params=0, acc=0
+[18:08:03] Running: Instruction Following Test (LLM)
+[18:08:05]   S1: 1597ms, 35 tokens, accuracy=0
+[18:08:12]   S2: 6871ms, 200 tokens, accuracy=0
+[18:08:18]   S3: 6151ms, 200 tokens, accuracy=1
+[18:08:25]   S4: 7345ms, 200 tokens, accuracy=0
+[18:08:32]   S5: 6975ms, 200 tokens, accuracy=0
+[18:08:41]   S6: 8659ms, 200 tokens, accuracy=0
+[18:08:48]   S7: 6991ms, 200 tokens, accuracy=0
+[18:08:50] Running: Planning Test (LLM)
+[18:08:56]   S1: 6518ms, steps=2/2, coverage=1.00, acc=1
+[18:09:07]   S2: 10693ms, steps=2/2, coverage=1.00, acc=1
+[18:09:18]   S3: 11391ms, steps=2/3, coverage=.66, acc=0
+[18:09:20] 
+[18:09:21]   All tests completed
+[18:09:21] Generating report...
+[18:09:21]   Report generated: /home/dlynch/repos/model-benchmarking/results/benchmark_20260330_180243/REPORT.md

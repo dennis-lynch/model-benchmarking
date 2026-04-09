@@ -18,6 +18,10 @@ MODEL_MEMORY_GB = {
     "qwen": 30,
     "super": 60,
     "gpt-oss": 60,
+    "gemma-26b": 15,   # CLI alias fallback
+    "gemma-4-26b": 15, # vLLM served-model-name
+    "gemma-31b": 20,   # CLI alias fallback
+    "gemma-4": 20,     # vLLM served-model-name
 }
 
 class BenchmarkAnalyzer:
@@ -31,17 +35,13 @@ class BenchmarkAnalyzer:
         if not self.results_dir.exists():
             print(f"❌ Results directory not found: {self.results_dir}")
             return
-        
-        for benchmark_dir in sorted(self.results_dir.iterdir()):
-            if not benchmark_dir.is_dir():
-                continue
-            
-            results_file = benchmark_dir / "results.jsonl"
-            if not results_file.exists():
-                continue
-            
-            print(f"📊 Loading: {benchmark_dir.name}")
-            with open(results_file) as f:
+
+        # Check if results_dir is itself a benchmark directory (contains results.jsonl)
+        single_results_file = self.results_dir / "results.jsonl"
+        if single_results_file.exists():
+            # User passed a single benchmark directory directly
+            print(f"📊 Loading: {self.results_dir.name}")
+            with open(single_results_file) as f:
                 for line in f:
                     if line.strip():
                         try:
@@ -50,6 +50,26 @@ class BenchmarkAnalyzer:
                             self.benchmarks[model].append(result)
                         except json.JSONDecodeError:
                             continue
+        else:
+            # User passed a parent directory containing benchmark subdirectories
+            for benchmark_dir in sorted(self.results_dir.iterdir()):
+                if not benchmark_dir.is_dir():
+                    continue
+
+                results_file = benchmark_dir / "results.jsonl"
+                if not results_file.exists():
+                    continue
+
+                print(f"📊 Loading: {benchmark_dir.name}")
+                with open(results_file) as f:
+                    for line in f:
+                        if line.strip():
+                            try:
+                                result = json.loads(line)
+                                model = result.get("model", "unknown")
+                                self.benchmarks[model].append(result)
+                            except json.JSONDecodeError:
+                                continue
     
     def get_stats(self, model: str, test: str, metric: str) -> Dict[str, float]:
         """Calculate statistics for a model's metric on a test"""

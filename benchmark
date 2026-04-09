@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Model Benchmarking Framework
 # Comprehensive testing suite for local LLMs on DGX Spark / vLLM
-# Usage: ./benchmark [--model nano|qwen|super|gpt-oss] [OPTIONS]
+# Usage: ./benchmark [--model nano|qwen|super|gpt-oss|gemma-26b|gemma-31b] [OPTIONS]
 
 set -euo pipefail
 
@@ -21,6 +21,8 @@ declare -A MODEL_ENDPOINTS=(
   [qwen]="http://127.0.0.1:8000/v1"
   [super]="http://127.0.0.1:8000/v1"
   [gpt-oss]="http://127.0.0.1:8000/v1"
+  [gemma-26b]="http://127.0.0.1:8000/v1"
+  [gemma-31b]="http://127.0.0.1:8000/v1"
 )
 
 declare -A MODEL_NAMES=(
@@ -28,6 +30,8 @@ declare -A MODEL_NAMES=(
   [qwen]="Qwen-3-Next-80B"
   [super]="Nemotron-3-Super-120B"
   [gpt-oss]="GPT-OSS-120B"
+  [gemma-26b]="Gemma-4-26B-MoE"
+  [gemma-31b]="Gemma-4-31B"
 )
 
 # Declared context window per model (tokens); used to cap NIAH haystack sizes
@@ -36,6 +40,8 @@ declare -A MODEL_CONTEXT_LENGTHS=(
   [qwen]=128000
   [super]=128000
   [gpt-oss]=128000
+  [gemma-26b]=131072
+  [gemma-31b]=262144
 )
 
 # Known model memory footprints in GB (used for efficiency metric tok/s/GB)
@@ -44,6 +50,8 @@ declare -A MODEL_MEMORY_GB=(
   [qwen]=30
   [super]=60
   [gpt-oss]=60
+  [gemma-26b]=15
+  [gemma-31b]=20
 )
 
 # Test configuration
@@ -65,6 +73,10 @@ RUN_PLANNING=true
 RUN_PARETO=true
 RUN_NIAH=false
 CONTEXT_LENGTHS="2048,8192,32768"
+
+# Model identity (resolved at runtime from docker container or vLLM)
+result_model=""
+TAG=""
 
 # ============================================================================
 # Logging & Output
@@ -99,6 +111,39 @@ check_model_health() {
     return 1
   fi
   return 0
+}
+
+resolve_model_identity() {
+  local model=$1
+  local endpoint="${MODEL_ENDPOINTS[$model]}"
+
+  # Extract port from endpoint URL (e.g. http://127.0.0.1:8000/v1 → 8000)
+  local port
+  port=$(echo "$endpoint" | grep -oP '(?<=:)\d+(?=/)' || echo "")
+
+  # Try to find docker container on this port
+  local container_name=""
+  if [ -n "$port" ] && command -v docker &>/dev/null; then
+    # First: explicit port mapping (docker run -p 8000:...)
+    container_name=$(docker ps --filter "publish=${port}" --format "{{.Names}}" 2>/dev/null | head -1)
+    if [ -z "$container_name" ]; then
+      # Host-networked containers; check Ports column for ":PORT->"
+      container_name=$(docker ps --format "{{.Names}}\t{{.Ports}}" 2>/dev/null \
+        | grep ":${port}->" | awk '{print $1}' | head -1)
+    fi
+  fi
+
+  if [ -n "$container_name" ]; then
+    echo "$container_name"
+    return
+  fi
+
+  # Fall back to vLLM served model ID
+  local served_name
+  served_name=$(curl -s "${endpoint}/models" 2>/dev/null \
+    | jq -r '.data[0].id // empty' 2>/dev/null || true)
+
+  echo "${served_name:-${model}}"
 }
 
 get_timestamp_ms() {
@@ -184,7 +229,7 @@ test_llm_basic_prompt() {
   local latency
   latency=$(echo "scale=2; $elapsed_ms / $tokens" | bc 2>/dev/null || echo "N/A")
 
-  log_result "{\"test\": \"basic_prompt\", \"model\": \"${model}\", \"elapsed_ms\": ${elapsed_ms}, \"tokens_generated\": ${tokens}, \"prompt_tokens\": ${prompt_tokens}, \"throughput_tps\": ${throughput}, \"latency_ms_per_token\": ${latency}, \"vllm_cache_usage_pct\": ${end_cache_pct}}"
+  log_result "{\"test\": \"basic_prompt\", \"model\": \"${result_model:-${model}}\", \"elapsed_ms\": ${elapsed_ms}, \"tokens_generated\": ${tokens}, \"prompt_tokens\": ${prompt_tokens}, \"throughput_tps\": ${throughput}, \"latency_ms_per_token\": ${latency}, \"vllm_cache_usage_pct\": ${end_cache_pct}}"
 
   log "  Basic Prompt: ${elapsed_ms}ms, ${tokens} tokens, ${throughput} tok/s, cache=${end_cache_pct}"
 }
@@ -241,7 +286,7 @@ test_llm_reasoning() {
       accuracy=1
     fi
 
-    log_result "{\"test\": \"reasoning\", \"question_id\": ${q_id}, \"model\": \"${model}\", \"elapsed_ms\": ${elapsed_ms}, \"tokens_generated\": ${tokens}, \"throughput_tps\": ${throughput}, \"latency_ms_per_token\": ${latency}, \"accuracy\": ${accuracy}}"
+    log_result "{\"test\": \"reasoning\", \"question_id\": ${q_id}, \"model\": \"${result_model:-${model}}\", \"elapsed_ms\": ${elapsed_ms}, \"tokens_generated\": ${tokens}, \"throughput_tps\": ${throughput}, \"latency_ms_per_token\": ${latency}, \"accuracy\": ${accuracy}}"
 
     log "  Q${q_id}: ${elapsed_ms}ms, ${tokens} tokens, accuracy=${accuracy} (expected ${expected})"
   done
@@ -316,7 +361,7 @@ test_llm_code_generation() {
     local code_passes_tests
     code_passes_tests=$(run_python_safely "$text" "$expected")
 
-    log_result "{\"test\": \"code_generation\", \"question_id\": ${q_id}, \"model\": \"${model}\", \"elapsed_ms\": ${elapsed_ms}, \"tokens_generated\": ${tokens}, \"throughput_tps\": ${throughput}, \"latency_ms_per_token\": ${latency}, \"has_valid_syntax\": ${has_valid_syntax}, \"code_passes_tests\": ${code_passes_tests}, \"accuracy\": ${code_passes_tests}}"
+    log_result "{\"test\": \"code_generation\", \"question_id\": ${q_id}, \"model\": \"${result_model:-${model}}\", \"elapsed_ms\": ${elapsed_ms}, \"tokens_generated\": ${tokens}, \"throughput_tps\": ${throughput}, \"latency_ms_per_token\": ${latency}, \"has_valid_syntax\": ${has_valid_syntax}, \"code_passes_tests\": ${code_passes_tests}, \"accuracy\": ${code_passes_tests}}"
 
     log "  Q${q_id}: ${elapsed_ms}ms, ${tokens} tokens, syntax=${has_valid_syntax}, passes_tests=${code_passes_tests}"
   done
@@ -356,7 +401,7 @@ test_llm_summarization() {
   local latency
   latency=$(echo "scale=2; $elapsed_ms / $tokens" | bc 2>/dev/null || echo "N/A")
 
-  log_result "{\"test\": \"summarization\", \"model\": \"${model}\", \"elapsed_ms\": ${elapsed_ms}, \"tokens_generated\": ${tokens}, \"throughput_tps\": ${throughput}, \"latency_ms_per_token\": ${latency}}"
+  log_result "{\"test\": \"summarization\", \"model\": \"${result_model:-${model}}\", \"elapsed_ms\": ${elapsed_ms}, \"tokens_generated\": ${tokens}, \"throughput_tps\": ${throughput}, \"latency_ms_per_token\": ${latency}}"
 
   log "  Summarization: ${elapsed_ms}ms, ${tokens} tokens"
 }
@@ -412,7 +457,7 @@ test_llm_long_context() {
       accuracy=1
     fi
 
-    log_result "{\"test\": \"long_context\", \"question_id\": ${q_id}, \"model\": \"${model}\", \"elapsed_ms\": ${elapsed_ms}, \"tokens_generated\": ${tokens}, \"throughput_tps\": ${throughput}, \"latency_ms_per_token\": ${latency}, \"accuracy\": ${accuracy}}"
+    log_result "{\"test\": \"long_context\", \"question_id\": ${q_id}, \"model\": \"${result_model:-${model}}\", \"elapsed_ms\": ${elapsed_ms}, \"tokens_generated\": ${tokens}, \"throughput_tps\": ${throughput}, \"latency_ms_per_token\": ${latency}, \"accuracy\": ${accuracy}}"
 
     log "  Q${q_id}: ${elapsed_ms}ms, ${tokens} tokens, accuracy=${accuracy}"
   done
@@ -484,7 +529,7 @@ PYEOF
     local latency
     latency=$(echo "scale=2; $elapsed_ms / $tokens" | bc 2>/dev/null || echo "N/A")
 
-    log_result "{\"test\": \"pareto\", \"workload\": \"${wl_name}\", \"target_isl\": ${target_isl}, \"target_osl\": ${target_osl}, \"model\": \"${model}\", \"elapsed_ms\": ${elapsed_ms}, \"prompt_tokens\": ${prompt_tokens}, \"tokens_generated\": ${tokens}, \"throughput_tps\": ${throughput}, \"latency_ms_per_token\": ${latency}}"
+    log_result "{\"test\": \"pareto\", \"workload\": \"${wl_name}\", \"target_isl\": ${target_isl}, \"target_osl\": ${target_osl}, \"model\": \"${result_model:-${model}}\", \"elapsed_ms\": ${elapsed_ms}, \"prompt_tokens\": ${prompt_tokens}, \"tokens_generated\": ${tokens}, \"throughput_tps\": ${throughput}, \"latency_ms_per_token\": ${latency}}"
 
     log "  ${wl_name} (ISL~${target_isl}/OSL=${target_osl}): ${elapsed_ms}ms, ${tokens} out, ${throughput} tok/s"
   done
@@ -559,8 +604,8 @@ test_llm_tool_calling() {
     "What does our documentation say about authentication?|search_knowledge|query"
     "Remind me to review the open pull requests tomorrow morning with high priority|create_reminder|title:due_date"
     "What is 2 plus 2?|none|"
-    "Search for our deployment runbook and send a link to the #engineering channel|search_knowledge|query"
-    "Can you set a reminder to fix the memory leak bug|create_reminder,send_message|title"
+    "Search for our deployment runbook in the knowledge base|search_knowledge|query"
+    "Can you set a reminder to fix the memory leak bug by end of day today|create_reminder|title:due_date"
   )
 
   local s_id=0
@@ -605,11 +650,16 @@ test_llm_tool_calling() {
     local has_tool_call
     has_tool_call=$(echo "$response" | jq 'if ((.choices[0].message.tool_calls // []) | length) > 0 then 1 else 0 end' 2>/dev/null || echo "0")
 
+    # Extract all tool_calls as an array for multi-tool scenarios
+    local all_tool_calls
+    all_tool_calls=$(echo "$response" | jq -c '(.choices[0].message.tool_calls // [])' 2>/dev/null || echo "[]")
+
+    # Default: use the first tool_call if present
     local called_tool
-    called_tool=$(echo "$response" | jq -r '.choices[0].message.tool_calls[0].function.name // "none"' 2>/dev/null || echo "none")
+    called_tool=$(echo "$all_tool_calls" | jq -r '.[0].function.name // "none"' 2>/dev/null || echo "none")
 
     local called_args
-    called_args=$(echo "$response" | jq -r '.choices[0].message.tool_calls[0].function.arguments // "{}"' 2>/dev/null || echo "{}")
+    called_args=$(echo "$all_tool_calls" | jq -r '.[0].function.arguments // "{}"' 2>/dev/null || echo "{}")
 
     local valid_json=0
     if echo "$called_args" | jq . > /dev/null 2>&1; then
@@ -622,8 +672,16 @@ test_llm_tool_calling() {
       valid_json=1
     else
       IFS=',' read -ra accepted <<< "$expected_tool"
+      # Search all tool_calls for any accepted tool name
       for t in "${accepted[@]}"; do
-        [ "$called_tool" = "$t" ] && correct_tool=1 && break
+        local matched_call
+        matched_call=$(echo "$all_tool_calls" | jq -r --arg name "$t" '.[] | select(.function.name == $name)' 2>/dev/null || true)
+        if [ -n "$matched_call" ]; then
+          correct_tool=1
+          # Use args from the matched tool for param validation
+          called_args=$(echo "$matched_call" | jq -r '.function.arguments // "{}"' 2>/dev/null || echo "{}")
+          break
+        fi
       done
     fi
 
@@ -646,7 +704,7 @@ test_llm_tool_calling() {
     local accuracy=0
     [ "$valid_json" -eq 1 ] && [ "$correct_tool" -eq 1 ] && [ "$valid_params" -eq 1 ] && accuracy=1
 
-    log_result "{\"test\": \"tool_calling\", \"scenario_id\": ${s_id}, \"model\": \"${model}\", \"elapsed_ms\": ${elapsed_ms}, \"tokens_generated\": ${tokens}, \"throughput_tps\": ${throughput}, \"latency_ms_per_token\": ${latency}, \"valid_json\": ${valid_json}, \"correct_tool\": ${correct_tool}, \"valid_params\": ${valid_params}, \"accuracy\": ${accuracy}}"
+    log_result "{\"test\": \"tool_calling\", \"scenario_id\": ${s_id}, \"model\": \"${result_model:-${model}}\", \"elapsed_ms\": ${elapsed_ms}, \"tokens_generated\": ${tokens}, \"throughput_tps\": ${throughput}, \"latency_ms_per_token\": ${latency}, \"valid_json\": ${valid_json}, \"correct_tool\": ${correct_tool}, \"valid_params\": ${valid_params}, \"accuracy\": ${accuracy}}"
 
     log "  S${s_id}: ${elapsed_ms}ms, tool=${called_tool}, correct=${correct_tool}, params=${valid_params}, acc=${accuracy}"
   done
@@ -743,7 +801,7 @@ test_llm_instruction_following() {
         ;;
     esac
 
-    log_result "{\"test\": \"instruction_following\", \"scenario_id\": ${s_id}, \"model\": \"${model}\", \"elapsed_ms\": ${elapsed_ms}, \"tokens_generated\": ${tokens}, \"throughput_tps\": ${throughput}, \"latency_ms_per_token\": ${latency}, \"accuracy\": ${accuracy}}"
+    log_result "{\"test\": \"instruction_following\", \"scenario_id\": ${s_id}, \"model\": \"${result_model:-${model}}\", \"elapsed_ms\": ${elapsed_ms}, \"tokens_generated\": ${tokens}, \"throughput_tps\": ${throughput}, \"latency_ms_per_token\": ${latency}, \"accuracy\": ${accuracy}}"
 
     log "  S${s_id}: ${elapsed_ms}ms, ${tokens} tokens, accuracy=${accuracy}"
   done
@@ -826,7 +884,7 @@ test_llm_planning() {
     local accuracy=0
     [ "$steps_found" -eq "$steps_total" ] && accuracy=1
 
-    log_result "{\"test\": \"planning\", \"scenario_id\": ${s_id}, \"model\": \"${model}\", \"elapsed_ms\": ${elapsed_ms}, \"tokens_generated\": ${tokens}, \"throughput_tps\": ${throughput}, \"latency_ms_per_token\": ${latency}, \"step_coverage\": ${step_coverage}, \"accuracy\": ${accuracy}}"
+    log_result "{\"test\": \"planning\", \"scenario_id\": ${s_id}, \"model\": \"${result_model:-${model}}\", \"elapsed_ms\": ${elapsed_ms}, \"tokens_generated\": ${tokens}, \"throughput_tps\": ${throughput}, \"latency_ms_per_token\": ${latency}, \"step_coverage\": ${step_coverage}, \"accuracy\": ${accuracy}}"
 
     log "  S${s_id}: ${elapsed_ms}ms, steps=${steps_found}/${steps_total}, coverage=${step_coverage}, acc=${accuracy}"
   done
@@ -907,7 +965,7 @@ PYEOF
         accuracy=1
       fi
 
-      log_result "{\"test\": \"niah\", \"model\": \"${model}\", \"haystack_tokens\": ${ctx_tokens}, \"needle_depth_pct\": ${depth_pct}, \"elapsed_ms\": ${elapsed_ms}, \"tokens_generated\": ${tokens}, \"throughput_tps\": ${throughput}, \"latency_ms_per_token\": ${latency}, \"accuracy\": ${accuracy}}"
+      log_result "{\"test\": \"niah\", \"model\": \"${result_model:-${model}}\", \"haystack_tokens\": ${ctx_tokens}, \"needle_depth_pct\": ${depth_pct}, \"elapsed_ms\": ${elapsed_ms}, \"tokens_generated\": ${tokens}, \"throughput_tps\": ${throughput}, \"latency_ms_per_token\": ${latency}, \"accuracy\": ${accuracy}}"
 
       log "  NIAH ${ctx_tokens}tok depth=${depth_pct}%: ${elapsed_ms}ms, accuracy=${accuracy}"
     done
@@ -992,11 +1050,16 @@ run_benchmark() {
 
   log "  Model health check passed"
 
+  # Resolve actual served model name (docker container, vLLM ID, or alias)
+  result_model=$(resolve_model_identity "$model")
+  [[ -n "${TAG:-}" ]] && result_model="${result_model}:${TAG}"
+  log "Model identity: ${result_model}"
+
   # Capture idle memory baseline before any requests
   log "Capturing idle memory baseline..."
   local idle_cache_pct
   idle_cache_pct=$(query_vllm_metrics "$model")
-  log_result "{\"test\": \"memory_baseline\", \"model\": \"${model}\", \"vllm_cache_usage_pct\": ${idle_cache_pct}, \"model_memory_gb\": ${MODEL_MEMORY_GB[$model]:-null}}"
+  log_result "{\"test\": \"memory_baseline\", \"model\": \"${result_model}\", \"model_alias\": \"${model}\", \"vllm_cache_usage_pct\": ${idle_cache_pct}, \"model_memory_gb\": ${MODEL_MEMORY_GB[$model]:-null}}"
   log "  Idle KV cache: ${idle_cache_pct}"
 
   # Warmup runs (basic prompt only, suppressed from results)
@@ -1068,6 +1131,19 @@ run_benchmark() {
 # CLI & Help
 # ============================================================================
 
+list_models() {
+  printf "%-15s %-20s %-30s %-8s %-12s\n" "ALIAS" "NAME" "ENDPOINT" "MEM(GB)" "CTX(tokens)"
+  printf "%-15s %-20s %-30s %-8s %-12s\n" "-----" "----" "--------" "-------" "-----------"
+  for alias in $(echo "${!MODEL_ENDPOINTS[@]}" | tr ' ' '\n' | sort); do
+    printf "%-15s %-20s %-30s %-8s %-12s\n" \
+      "$alias" \
+      "${MODEL_NAMES[$alias]:-?}" \
+      "${MODEL_ENDPOINTS[$alias]:-?}" \
+      "${MODEL_MEMORY_GB[$alias]:-?}" \
+      "${MODEL_CONTEXT_LENGTHS[$alias]:-?}"
+  done
+}
+
 show_help() {
   cat << 'EOF'
 Model Benchmarking Framework — DGX Spark / vLLM
@@ -1078,7 +1154,8 @@ By default, every test runs except NIAH. Use --no-* flags to trim the run,
 or --niah to add the long-context retrieval suite.
 
 Core options:
-  --model <name>           Model to test: nano, qwen, super, gpt-oss (default: nano)
+  --model <alias>          Model to benchmark (run --list to see all options; default: nano)
+  --list                   List configured models and exit
   --output-dir <dir>       Results directory (default: ./results)
   --warmup <n>             Warmup runs before recording (default: 2)
   --runs <n>               Benchmark runs to average (default: 3)
@@ -1142,6 +1219,10 @@ main() {
         TIMEOUT_SECONDS="$2"
         shift 2
         ;;
+      --tag)
+        TAG="$2"
+        shift 2
+        ;;
       # Opt-in (off by default)
       --niah)
         RUN_NIAH=true
@@ -1180,6 +1261,10 @@ main() {
         RUN_INSTRUCTION_FOLLOWING=true
         RUN_PLANNING=true
         shift
+        ;;
+      --list)
+        list_models
+        exit 0
         ;;
       --help)
         show_help

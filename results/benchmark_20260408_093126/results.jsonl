@@ -1,0 +1,1 @@
+{"test": "memory_baseline", "model": "gemma-4-26b-moe", "model_alias": "nano", "vllm_cache_usage_pct": null, "model_memory_gb": 15}

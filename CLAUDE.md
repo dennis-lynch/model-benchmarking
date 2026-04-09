@@ -116,7 +116,17 @@ Test parameters (temperature, top_p, timeouts) are also at the top of `benchmark
 
 ### Agent Suite Special Cases
 - **tool_calling**: Requires vLLM `--enable-auto-tool-choice`. Models without tool-call fine-tuning will score 0% (expected behavior, not an error).
+- **tool_calling multi-tool**: Scenarios that expect a specific tool search through ALL tool_calls (not just the first) to find a match. This allows models to make multiple tool calls and still score correctly on the expected tool.
 - **planning**: Grades on `step_coverage` (0.0–1.0 fraction of expected tools) and binary `accuracy` (all steps present).
+
+### Analysis Quirk: Historical Data Accumulation
+The `analyze` script loads results from ALL benchmark runs in `results/` and computes aggregate statistics. If you re-run a benchmark and scores change (e.g., 0% → 100%), the summary will show the average across old and new runs.
+
+**Workaround**: Point `analyze` at a single benchmark run:
+```bash
+./analyze --results-dir results/benchmark_20260329_090204 --summary
+```
+Or delete old benchmark directories if you only want fresh results in the average.
 
 ## Documentation
 
